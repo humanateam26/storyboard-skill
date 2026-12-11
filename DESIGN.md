@@ -246,7 +246,7 @@ Seedance 스킬과 같은 플러그인 형식(`.claude-plugin/plugin.json` + `sk
 | 3 | 그림 생성 도구 | Codex만 / Codex + Morphic | 저장소 작업 전 |
 | 4 | 스크립트 언어 | Node 통일 / Node + Python | 저장소 작업 전 |
 | 5 | 대본 | 데이터셋 필수 / 선택 / 사용 안 함 | 저장소 작업 전 |
-| 6 | 배포·설치 방식 | 1차 추정: GitHub 저장소 `humanateam26/storyboard-skill`을 마켓플레이스로 `/plugin install`(README에 적음). 비공개면 작업자마다 GitHub 접근 필요 / 조직 플러그인 동기화 | 배포 전 |
+| 6 | 배포·설치 방식 | **공개 저장소** https://github.com/humanateam26/storyboard-skill 로 올림(2026-12-11). 설치: `/plugin marketplace add humanateam26/storyboard-skill` → `/plugin install storyboard@storyboard-tools`. 조직 플러그인 동기화는 나중에 | 정함 |
 | 7 | 스킬 이름 | 임시로 `storyboard` | 배포 전 |
 | 8 | FormFrame exe 출처 | 포크에 릴리스 올리기 / 원본 v0.2.0 | 블록아웃 엔진 작업 전 |
 
@@ -256,7 +256,7 @@ Seedance 스킬과 같은 플러그인 형식(`.claude-plugin/plugin.json` + `sk
 
 | 단계 | 상태 | 비고 |
 |---|---|---|
-| 저장소 뼈대 | 완료 (로컬 커밋, 원격 없음) | 플러그인 형식, `skills/storyboard/` |
+| 저장소 뼈대 | 완료 (공개 저장소, 작품 정보는 넣지 않음) | 플러그인 형식, `skills/storyboard/` |
 | 0. 시작 | 완료 | `scripts/start.mjs`: 씬 번호(경로의 S#38, 없으면 콘티 제목)로 작업 폴더를 만들고 콘티 합본·자료 목록·`scene.json` 틀·글 보드를 한 번에(12초). 다시 돌려도 작업자가 고친 파일은 그대로. **설치 시험**: `claude plugin validate` 통과, 격리된 설정 폴더에 마켓플레이스 추가·설치 성공, 새 세션이 "S38 데이터셋으로 스토리보드 시작하자" 한 문장으로 스킬을 불러 시작 스크립트를 실행(4턴) |
 | 1. 콘티 합본 | 완료 | `scripts/conti.mjs`, 외부 패키지 없음. DOF 프리셋 설명 문단도 읽음. S38 콘티 3종 → 66숏·03:47, zip의 `cuts.json`과 시간·카메라·초점·연기 66숏 모두 일치. 대사 배정은 Claude가 SKILL.md 절차대로 |
 | 2. 연출 기준서 | 완료 | `scripts/assets.mjs`(자료 목록 `assets.json` + 인물·엑스트라·배경·프랍 한눈에 보기 시트, 7초), `templates/direction.md`·`worklog.md`. 초안은 Claude가 시트·평면도·동선표·콘티를 보고 쓰고, 모든 줄에 근거 표시, 추정은 기준서에 반영하고 검수 요청 표에 올림. S38 초안을 zip 기준서와 비교함 |
