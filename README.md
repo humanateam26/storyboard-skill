@@ -6,10 +6,14 @@
 
 ## 설치
 
-Claude 데스크톱 앱의 **Code 탭**에서 아래 한 줄을 입력합니다.
+Claude 데스크톱 앱의 **Code 탭**에서 아래 두 줄을 차례로 입력합니다.
 
 ```
-/plugin install storyboard --marketplace humanateam26/storyboard-skill
+/plugin marketplace add humanateam26/storyboard-skill
+```
+
+```
+/plugin install storyboard@storyboard-tools
 ```
 
 또는 Claude에게 "humanateam26/storyboard-skill 스토리보드 플러그인 설치해줘"라고 말해도 됩니다.
