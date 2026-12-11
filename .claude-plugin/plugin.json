@@ -1,0 +1,8 @@
+{
+  "name": "storyboard",
+  "version": "0.1.0",
+  "description": "씬 데이터셋(콘티·캐릭터·배경·프랍)으로 21:9 스토리보드를 만들어 HTML·PDF 보드로 내보내는 스킬",
+  "author": {
+    "name": "humanateam26"
+  }
+}

@@ -1,0 +1,10 @@
+node_modules/
+*.exe
+# 작품 자료·작업 결과는 저장소에 넣지 않는다
+S[0-9]*/
+work/
+*.png
+*.jpg
+*.pdf
+*.docx
+!examples/**
