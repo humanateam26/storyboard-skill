@@ -16,7 +16,8 @@
 // 씬 파일(blockout/scene.mjs)이 내보내는 것
 //   CAST     { id: {label, kind:'M'|'F', H, build, color:[r,g,b]} }   주요 인물 체형·범례 색
 //   STATES   { 상태: { cast: { id: {pos:[x,y], z, pose:'stand'|'sit', a} }, props: { pid: {pos,z,rot} | {on, fwd, h} } } }
-//   SHOTS    { '03-B': { st, s, az|rel, H, dz, sx, sy, mv, fc, fc2, face, at, carry, props, pos, tgt, pov, aim } }
+//   SHOTS    { '03-B': { st, st2?, s, az|rel, H, dz, sx, sy, mv, fc, fc2, face, at, carry, props, pos, tgt, pov, aim } }
+//            st2: 끝 상태(선택). 숏 안에서 소품·자세가 바뀌면(상자를 내림) 끝(_b)을 이 상태로 렌더 — 카메라가 고정이어도 _b를 만든다
 //   CROWD    군중 설정(lib/crowd.mjs 참고)
 //   buildEnv({add, f, toGl, MAT})  → { look, late? }   공간 모델(add로 forma 줄 추가)
 //   선택: SPACE{SEAT_H}, buildProps(forma, MAT), PROP_MODEL(pid), ALPHA, SIZE_H, DOF_N, VIEWS, PLAN{center, height}
@@ -56,17 +57,21 @@ function shotRows() {
     const o = S.SHOTS[c.cut];
     if (!o) { warn.push(`${c.cut}: 블록아웃 배치(SHOTS)가 없음`); continue; }
     if (!S.STATES[o.st]) { warn.push(`${c.cut}: 상태 ${o.st}가 STATES에 없음`); continue; }
-    rows.push([c.cut, c.camera.size, o.mm ?? parseFloat(c.camera.mm), c.camera.move, c.dur, c.dof.preset, c.dof.focus, o.st, o, c]);
+    if (o.st2 && !S.STATES[o.st2]) { warn.push(`${c.cut}: 끝 상태 ${o.st2}가 STATES에 없음`); continue; }
+    rows.push([c.cut, c.camera.size, o.mm ?? parseFloat(c.camera.mm), c.camera.move, c.dur, c.dof.preset, c.dof.focus, o.st, o, c, o.st2 ?? null]);
   }
   for (const k of Object.keys(S.SHOTS)) if (!cuts.some((c) => c.cut === k)) warn.push(`${k}: SHOTS에는 있는데 컷 표에 없음`);
   // 샷별 소품 덮어쓰기(o.props, null이면 뺌): 상태를 복제해 그 샷에만 적용
   for (const sh of rows) {
     const o = sh[8];
     if (!o.props) continue;
-    const k = `${sh[7]}@${sh[0]}`;
-    S.STATES[k] = { ...S.STATES[sh[7]], props: { ...S.STATES[sh[7]].props, ...o.props } };
-    for (const [pk, v] of Object.entries(o.props)) if (v === null) delete S.STATES[k].props[pk];
-    sh[7] = k;
+    for (const i of [7, 10]) {   // 시작 상태, 끝 상태
+      if (!sh[i]) continue;
+      const k = `${sh[i]}@${sh[0]}`;
+      S.STATES[k] = { ...S.STATES[sh[i]], props: { ...S.STATES[sh[i]].props, ...o.props } };
+      for (const [pk, v] of Object.entries(o.props)) if (v === null) delete S.STATES[k].props[pk];
+      sh[i] = k;
+    }
   }
   return rows;
 }
@@ -129,10 +134,12 @@ function shots() {
   const camRows = Object.fromEntries(J(camPath, []).map((r) => [r.id, r]));
   let done = 0;
   for (const sh of rows) {
-    const [id, size, mm, move, sec, dof, focus, state, o] = sh;
+    const [id, size, mm, move, sec, dof, focus, state, o, , state2] = sh;
     if (only && !only.includes(id)) continue;
     const start = cam.frameCam(sh);
-    const end = cam.endCam(sh, start);
+    const camEnd = cam.endCam(sh, start);
+    const end = camEnd ?? (state2 ? start : null);   // 카메라 고정이어도 끝 상태가 있으면 끝(_b)을 렌더
+    const stB = state2 ?? state;
     const cast = start.cast;
     const frames = Math.round(sec * FPS);
     const fov = Math.round(vfov(mm) * 100) / 100;
@@ -145,16 +152,18 @@ function shots() {
     const base = { op: 'shot', model: rel(join(ASSETS, 'env.glb')), appearance: 'material', actors: actorList(cam, state, cast), width: W, height: HPX, fps: FPS, floor: false, passes: ['rgb', 'depth'], ...LOOK() };
     const variants = [['a', keyA, start, fcA]];
     if (keyB) variants.push(['b', keyB, end, fcB]);
-    const row = { id, size, mm, move, sec, dof, focus, state, fov_v: fov };
+    const row = { id, size, mm, move, sec, dof, focus, state, ...(state2 ? { state2 } : {}), fov_v: fov };
+    if (!end) for (const old of [join(STILL, `${id}_b.png`), join(STILL, `${id}_b_depth.png`), join(IDD, `${id}_b.png`)]) if (existsSync(old)) rmSync(old);   // 끝이 없어진 숏의 옛 끝 렌더
     for (const [tag, key, c, fc] of variants) {
-      let cast2 = cast;
+      const st = tag === 'b' ? stB : state;
+      let cast2 = tag === 'b' && state2 ? cam.castOf(state2, o.face, o.at) : cast;
       if (tag === 'b' && o.carry) {   // 인물이 카메라와 같이 이동하는 샷: 끝 프레임에서 인물도 옮김
         const dx = end.pos[0] - start.pos[0], dy = end.pos[1] - start.pos[1];
-        cast2 = { ...cast };
-        for (const cid of o.carry) cast2[cid] = { ...cast[cid], pos: [cast[cid].pos[0] + dx, cast[cid].pos[1] + dy] };
+        cast2 = { ...cast2 };
+        for (const cid of o.carry) cast2[cid] = { ...cast2[cid], pos: [cast2[cid].pos[0] + dx, cast2[cid].pos[1] + dy] };
       }
-      const F = cam.focusDist(fc, c.pos, c.tgt, state, cast2);
-      const job = { ...base, actors: actorList(cam, state, cast2), output: rel(join(STILL, `${id}_${tag}.png`)), frame: 0 };
+      const F = cam.focusDist(fc, c.pos, c.tgt, st, cast2);
+      const job = { ...base, actors: actorList(cam, st, cast2), output: rel(join(STILL, `${id}_${tag}.png`)), frame: 0 };
       job.camera = { pos: key.pos, target: key.target, fov_deg: fov };
       if (useDof) job.dof = { focus_distance: Math.round(F * 100) / 100, aperture: Math.round(aperture(mm, N, F) * 100) / 100 };
       if (idPass) {
@@ -168,7 +177,7 @@ function shots() {
       render(job, `${id}_${tag}`);
       row[`cam_${tag}`] = { pos: c.pos.map((v) => +v.toFixed(2)), target: c.tgt.map((v) => +v.toFixed(2)), focus_m: +F.toFixed(2) };
     }
-    if (video && !idPass && keyB && !o.carry) {
+    if (video && !idPass && camEnd && !o.carry && !state2) {   // 영상은 카메라 무빙만(숏 안 상태 변화는 시작·끝 스틸로)
       const F0 = cam.focusDist(fcA, start.pos, start.tgt, state, cast);
       const job = { ...base, passes: ['rgb'], width: 1260, height: 540, output: rel(join(VID, `${id}.mp4`)), start_frame: 0, end_frame: frames - 1, camera_keys: [keyA, keyB], camera_out: rel(join(VID, `${id}_camera.json`)) };
       if (useDof) job.dof = { focus_distance: Math.round(F0 * 100) / 100, aperture: Math.round(aperture(mm, N, F0) * 75) / 100 };
@@ -177,7 +186,7 @@ function shots() {
     }
     if (!idPass) camRows[id] = row;
     done++;
-    console.log(`${id} ${size} ${mm}mm ${move} → ${idPass ? 'ID' : end ? '시작·끝' : '시작'}`);
+    console.log(`${id} ${size} ${mm}mm ${move} → ${idPass ? 'ID' : end ? `시작·끝${state2 ? `(끝 상태 ${state2})` : ''}` : '시작'}`);
   }
   if (!idPass) writeFileSync(camPath, JSON.stringify(rows.map((r) => camRows[r[0]]).filter(Boolean), null, 1));
   console.log(`렌더 ${done}컷`);
@@ -187,18 +196,59 @@ function shots() {
 function check() {
   const rows = shotRows();
   const pose = { stand: '서기', sit: '앉기' };
-  const lines = ['# 블록아웃 콘티 대조', '', '연기 콘티와 배치를 숏마다 나란히 놓은 표. ⚠는 자동으로 찾은 어긋남 후보(최종 판단은 사람이).', '',
+  const lines = ['# 블록아웃 콘티 대조', '', '연기 콘티와 배치를 숏마다 나란히 놓은 표. ⚠는 자동으로 찾은 어긋남 후보(최종 판단은 Claude가 한 줄씩, 검수는 작업자가).',
+    '소품 칸: 누구 손에 / 무릎 위 / 놓여 있음(가장 가까운 인물 기준, 0.6~1 m의 손 높이는 ⚠애매). 같은 상태를 여러 숏이 쓰면 그 숏들의 소품 위치는 모두 같다 — 숏 사이에 소품을 받거나 내려놓으면 상태를 나누고, 숏 안에서 바뀌면 끝 상태(st2)를 지정한다(끝 렌더 _b가 그 상태로 나옴).', '',
     '| 숏 | 상태 | 연기 콘티 | 피사체 배치 | 소품 | 확인 |', '|---|---|---|---|---|---|'];
+  // 상태마다 쓰는 숏(소품 덮어쓰기 'S8@15-A'는 원래 상태로 묶음)
+  const users = {};
+  for (const sh of rows) (users[sh[7].split('@')[0]] ??= []).push(sh[0]);
+  // 상태가 바뀌는 소품 동작(들다·내리다·받다·건네다·벗다 등)
+  const PROP_ACT = /들어(?![오옴온올와왔가감간갈갔])|들[고며]|듦|든 |내[려리]|내림|내[밀민]|받[아고는]|건네|넘겨|놓[아고는]|벗[고어]|쓰[고며]|꺼내|쥐[고며]|집[어고]|따르[고며는]|따름|마시|모금|건배|만[지짐]/g;
+  // 동사 앞의 가장 가까운 낱말(부사는 건너뜀)이 몸 부위면 몸 동작: "입꼬리 천천히 내려감", "시선을 내리고", "손 들고"
+  const BODY = /^(시선|눈|눈꼬리|눈썹|입꼬리|입가|고개|머리|손|손끝|어깨|팔|몸|허리|발)$/;
+  const ADV = /^(천천히|살짝|조금|가볍게|크게|작게|조용히|살며시|다시|슬쩍|급히|빠르게|느리게|반|박자|바로|얼른|꼭|번쩍|높이|쭉|또|막|그대로)$|(히|게)$/;
+  const PART = /(으로|로|을|를|이|가|은|는|도|에|만)$/;
+  const isBodyVerb = (act, at) => {
+    const clause = act.slice(0, at).split(/[,·/]/).pop().trim().split(/\s+/).filter(Boolean).reverse();
+    for (const w of clause) { if (ADV.test(w)) continue; return BODY.test(w) || BODY.test(w.replace(PART, '')); }
+    return false;
+  };
+  const propAct = (act) => [...act.matchAll(PROP_ACT)].find((x) => !isBodyVerb(act, x.index));
+  // 소품이 어디 있나: 인물에 붙은 것(on)은 그 사람. 아니면 가장 가까운 사람과의 거리·높이로
+  //   0.6 m 안 + 손 높이 = 손 / 무릎 높이 = 무릎, 0.6~1.0 m + 손 높이 = 애매(팔을 뻗어 내민 것일 수 있음), 나머지 = 놓임
+  const where = (cam, props, cast) => props.map(([pid, p]) => {
+    const hp = cam.heldPos(p, cast);
+    let who = p.on, d = 0;
+    if (!who) { d = Infinity; for (const [cid, cc] of Object.entries(cast)) { const dd = Math.hypot(cc.pos[0] - hp.pos[0], cc.pos[1] - hp.pos[1]); if (dd < d) { d = dd; who = cid; } } }
+    if (!who) return `${pid} 놓임`;
+    const h = hp.z - (cast[who].z ?? 0), name = S.CAST[who]?.label ?? who, dm = `${d.toFixed(1)} m`;
+    if (d <= 0.6) return `${pid} ${h >= 0.85 ? `${name} 손` : h >= 0.45 ? `${name} 무릎` : '놓임'}`;
+    if (d <= 1.0 && h >= 0.85) return `${pid} ⚠손 높이(가장 가까운 사람: ${name}, ${dm}) — 내민 것인지 놓인 것인지 확인`;
+    return `${pid} 놓임(가장 가까운 사람: ${name}, ${dm})`;
+  }).join(', ') || '—';
   let flags = 0;
+  const ambSeen = new Set();
   for (const sh of rows) {
-    const [id, , , , , , , state, o, c] = sh;
+    const [id, , , , , , , state, o, c, state2] = sh;
     const cam = makeCamera(S);
     const cast = cam.castOf(state, o.face, o.at);
     const subj = (Array.isArray(o.s) ? o.s : [o.s, o.pov, o.fc, o.fc2]).filter((x) => typeof x === 'string' && cast[x]);
     const act = c.perf?.act ?? '';
     const desc = [...new Set(subj)].map((sid) => `${S.CAST[sid]?.label ?? sid} ${pose[cast[sid].pose]}${cast[sid].z ? `(단 ${cast[sid].z}m)` : ''}`).join(', ') || '—';
-    const props = Object.keys(S.STATES[state].props ?? {}).join(', ') || '—';
+    const propList = Object.entries(S.STATES[state].props ?? {}).filter(([, p]) => p);
+    let props = where(cam, propList, cast);
+    if (state2) props = `시작: ${props}<br>끝(${state2}): ${where(cam, Object.entries(S.STATES[state2].props ?? {}).filter(([, p]) => p), cam.castOf(state2, o.face, o.at))}`;
     const f2 = [];
+    const amb = state.split('@')[0] + (state2 ? '>' + state2 : '');
+    if (props.includes('⚠') && !ambSeen.has(amb)) { ambSeen.add(amb); f2.push('⚠ 손 높이 소품의 주인 확인(이 상태를 쓰는 숏 중 처음 한 번만 표시)'); }
+    const m = propAct(act);
+    if (m) {
+      const base = state.split('@')[0], n = users[base].length, w = m[0].trim();
+      if (state2) f2.push(`소품 동작("${w}") — 끝 상태 ${state2}로 렌더함: 시작=동작 전, 끝=동작 후인지 확인`);
+      else if (!propList.length) f2.push(`⚠ 콘티에 소품 동작("${w}")이 있는데 이 상태에 소품이 없음`);
+      else if (n > 1) f2.push(`⚠ 소품 동작("${w}") — 상태 ${base}를 ${n}숏이 같이 씀(${users[base][0]}~${users[base][n - 1]}): 이 숏 앞뒤로 상태를 나누고, 숏 안에서 바뀌면 끝 상태(st2)를 지정`);
+      else f2.push(`⚠ 소품 동작("${w}") — 숏 안에서 바뀌면 끝 상태(st2)를 지정`);
+    }
     for (const sid of new Set(subj)) {
       const p = cast[sid].pose, name = S.CAST[sid]?.label ?? sid;
       const near = act.includes(name.slice(-2)) || subj.length === 1;
@@ -207,7 +257,7 @@ function check() {
       if (p === 'sit' && /일어[나서]|서서|선 채/.test(act)) f2.push(`⚠ 콘티는 서 있음, 배치는 ${name} 앉기`);
     }
     flags += f2.length;
-    lines.push(`| ${id} | ${state} | ${act.replace(/\|/g, '/')} | ${desc} | ${props} | ${f2.join(' ')} |`);
+    lines.push(`| ${id} | ${state}${state2 ? ` → ${state2}` : ''} | ${act.replace(/\|/g, '/')} | ${desc} | ${props} | ${f2.join(' ')} |`);
   }
   writeFileSync(join(B, 'check.md'), lines.join('\n') + '\n', 'utf8');
   console.log(`대조표: ${join(B, 'check.md')} — ${rows.length}숏, 자동 어긋남 후보 ${flags}건`);
@@ -289,9 +339,9 @@ async function sheets() {
       for (const c of cutsDoc.cuts.filter((x) => x.part === p.range)) for (const tag of ['a', 'b']) {
         const img = join(STILL, `${c.cut}_${tag}.png`);
         if (!existsSync(img)) continue;
-        const moving = existsSync(join(STILL, `${c.cut}_b.png`));
+        const moving = existsSync(join(STILL, `${c.cut}_b.png`));   // 끝 렌더: 카메라 무빙 또는 숏 안 상태 변화(st2)
         const r = camRows[c.cut];
-        tiles.push(`<div class="t"><img src="${fileUrl(img)}"><div class="h"><b>${E(c.cut)}${moving ? (tag === 'a' ? '  ▶ 시작' : '  ■ 끝') : ''}</b><span>${E(`${c.camera.size} · ${c.camera.mm}mm · ${c.camera.move} · ${c.dof.preset} · ${c.dur}초`)}</span><em>초점: ${E(c.dof.focus)}${r?.cam_a?.focus_m ? ` (${r.cam_a.focus_m}m)` : ''}</em></div></div>`);
+        tiles.push(`<div class="t"><img src="${fileUrl(img)}"><div class="h"><b>${E(c.cut)}${moving ? (tag === 'a' ? '  ▶ 시작' : r?.state2 ? `  ■ 끝 · 상태 ${r.state2}` : '  ■ 끝') : ''}</b><span>${E(`${c.camera.size} · ${c.camera.mm}mm · ${c.camera.move} · ${c.dof.preset} · ${c.dur}초`)}</span><em>초점: ${E(c.dof.focus)}${r?.cam_a?.focus_m ? ` (${r.cam_a.focus_m}m)` : ''}</em></div></div>`);
       }
       if (!tiles.length) continue;
       const html = `<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#202020;width:2532px;display:grid;grid-template-columns:repeat(3,840px);gap:6px;padding:0;font:16px "Malgun Gothic",sans-serif}.t{position:relative}img{width:840px;height:360px;display:block}.h{position:absolute;left:0;top:0;right:0;height:58px;background:rgba(0,0,0,.6);color:#ddd;padding:4px 12px;box-sizing:border-box}b{font-size:22px;color:#fff;display:block}span{font-size:15px}em{position:absolute;right:12px;top:32px;font-style:normal;color:#ffd27a;font-size:15px}</style>${tiles.join('')}`;
