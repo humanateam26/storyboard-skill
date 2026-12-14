@@ -125,7 +125,11 @@ export function makeCamera({ CAST, STATES, SIZE_H: sizeOverride = {} }) {
   return { castOf, heldPos, point, frameCam, endCam, focusDist };
 }
 
-// 착란원 지름(px) ≈ f²/(N·F) × (가로 px / 36mm). FormFrame 블러가 단순해서 6px에서 자른다.
+// DOF = 실제 렌즈 ×2 (DESIGN §5.4, §6.7 19번 시험에서 K=2 채택).
+// 실제 착란원 지름(px) ≈ f²/(N·F) × (가로 px / 36mm).
+// FormFrame 블러 반지름 = |1-F/d| × aperture × 8 px(최대 16)이므로, 지름 d_px를 내려면 aperture = d_px / 16.
+// 예전 식(d_px를 그대로 넣고 6에서 자름)은 ×8을 빼먹어 실제보다 2~6배 흐렸다.
+export const DOF_K = 2;
 export function aperture(mm, N, F) {
-  return Math.min(6, ((mm * mm) / (N * F * 1000)) * (W / SENSOR_W));
+  return (DOF_K * ((mm * mm) / (N * F * 1000)) * (W / SENSOR_W)) / 16;
 }

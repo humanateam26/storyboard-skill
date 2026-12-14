@@ -165,7 +165,7 @@ function shots() {
       const F = cam.focusDist(fc, c.pos, c.tgt, st, cast2);
       const job = { ...base, actors: actorList(cam, st, cast2), output: rel(join(STILL, `${id}_${tag}.png`)), frame: 0 };
       job.camera = { pos: key.pos, target: key.target, fov_deg: fov };
-      if (useDof) job.dof = { focus_distance: Math.round(F * 100) / 100, aperture: Math.round(aperture(mm, N, F) * 100) / 100 };
+      if (useDof) job.dof = { focus_distance: Math.round(F * 100) / 100, aperture: Math.round(aperture(mm, N, F) * 1000) / 1000 };
       if (idPass) {
         mkdirSync(IDD, { recursive: true });
         Object.assign(job, { actors: job.actors.map((a) => ({ ...a, model: a.model.replace('.glb', a.label === 'crowd' ? '_id.glb' : '_occ.glb') })), model: rel(join(ASSETS, 'env_id.glb')), output: rel(join(IDD, `${id}_${tag}.png`)), passes: ['rgb'],
@@ -180,7 +180,7 @@ function shots() {
     if (video && !idPass && camEnd && !o.carry && !state2) {   // 영상은 카메라 무빙만(숏 안 상태 변화는 시작·끝 스틸로)
       const F0 = cam.focusDist(fcA, start.pos, start.tgt, state, cast);
       const job = { ...base, passes: ['rgb'], width: 1260, height: 540, output: rel(join(VID, `${id}.mp4`)), start_frame: 0, end_frame: frames - 1, camera_keys: [keyA, keyB], camera_out: rel(join(VID, `${id}_camera.json`)) };
-      if (useDof) job.dof = { focus_distance: Math.round(F0 * 100) / 100, aperture: Math.round(aperture(mm, N, F0) * 75) / 100 };
+      if (useDof) job.dof = { focus_distance: Math.round(F0 * 100) / 100, aperture: Math.round(aperture(mm, N, F0) * 750) / 1000 };   // 영상은 가로 1260 = 스틸의 0.75배
       for (const fl of [job.output, job.camera_out]) if (existsSync(fl)) rmSync(fl);
       render(job, `${id}_video`);
     }
