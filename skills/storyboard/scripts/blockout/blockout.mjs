@@ -242,7 +242,8 @@ function cams() {
     row.layout = layoutOf(sh, variants[0].cast);
     out.push(row);
   }
-  const json = JSON.stringify({ shots: out, zones: Array.isArray(S.ZONES) ? S.ZONES : [], warnings: [...new Set(warn)] });
+  const cast = Object.fromEntries(Object.entries(S.CAST ?? {}).map(([id, c]) => [id, c?.label ?? id]));   // 인물 id → 이름(앱의 숏 연결 점검)
+  const json = JSON.stringify({ shots: out, zones: Array.isArray(S.ZONES) ? S.ZONES : [], cast, warnings: [...new Set(warn)] });
   const file = opt('--out') ? rest[rest.indexOf('--out') + 1] : null;
   if (file) writeFileSync(file, json, 'utf8'); else console.log(json);
 }
