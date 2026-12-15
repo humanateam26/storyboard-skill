@@ -130,6 +130,14 @@ export function makeCamera({ CAST, STATES, SIZE_H: sizeOverride = {} }) {
 // FormFrame 블러 반지름 = |1-F/d| × aperture × 8 px(최대 16)이므로, 지름 d_px를 내려면 aperture = d_px / 16.
 // 예전 식(d_px를 그대로 넣고 6에서 자름)은 ×8을 빼먹어 실제보다 2~6배 흐렸다.
 export const DOF_K = 2;
+// 렌더러 보정(환경 변수, 없으면 위 식 그대로):
+//   STORYBOARD_DOF_SCALE=<배수>  콘티로 계산한 aperture에 곱한다.
+//   STORYBOARD_DOF_MAX=<수>      그 위로는 자른다.
+// FormFrame CPU 렌더러는 같은 aperture에서 GPU보다 4배쯤 약하게 흐리고, aperture 8 근처부터 잔상(겹쳐 보임)이 생긴다.
+// 공용 서버(CPU 렌더)는 ×2, 최대 6 (2026-12-15 S38 03-B·17-F에서 4·6·8·10 비교).
+const DOF_SCALE = Number(process.env.STORYBOARD_DOF_SCALE) || 1;
+const DOF_MAX = Number(process.env.STORYBOARD_DOF_MAX) || Infinity;
 export function aperture(mm, N, F) {
-  return (DOF_K * ((mm * mm) / (N * F * 1000)) * (W / SENSOR_W)) / 16;
+  const a = (DOF_K * ((mm * mm) / (N * F * 1000)) * (W / SENSOR_W)) / 16;
+  return Math.min(a * DOF_SCALE, DOF_MAX);
 }
