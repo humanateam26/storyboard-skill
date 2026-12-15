@@ -23,6 +23,7 @@
 //   buildEnv({add, f, toGl, MAT})  → { look, late? }   공간 모델(add로 forma 줄 추가)
 //   선택: SPACE{SEAT_H}, buildProps(forma, MAT), PROP_MODEL(pid), ALPHA, SIZE_H, DOF_N, VIEWS, PLAN{center, height}
 //   ZONES    [{ name, at:[x,y], r, z? }]   direction.md "방위와 구역"의 구역 위치(이름은 그 줄과 똑같이). 앱 3D 화면에서 구역을 누르면 그리로 간다
+//   PROP_LABELS { pid: '한나 잔' }   소품 이름(선택). 앱이 숏의 시점 해석을 "한나 잔 · 서쪽에서"처럼 보여 줄 때 쓴다
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
@@ -208,6 +209,27 @@ function shots() {
 // ── cams: 렌더 없이 지금 컷 표·씬 파일대로 숏마다 카메라·인물 배치를 계산 ──
 // cameras.json(마지막 렌더)과 같은 모양 + actors_a/actors_b(렌더에 넣을 인물·소품). --out <파일>에 JSON으로 쓴다.
 // 앱이 렌더 전에 3D 뷰에 보여 주고, cameras.json과 비교해 "다시 렌더 필요"를 판단할 때 쓴다.
+// 숏의 시점 해석(SHOTS 값)을 이름과 함께: 앱이 "한나 · 정면에서 왼쪽 30° · 눈높이"처럼 읽어 보여 준다.
+// facing = 이 숏 시작 때 그 인물이 보는 방위(face 반영). az가 있으면 rel = az - facing으로 읽는다.
+function layoutOf(sh, cast) {
+  const o = sh[8];
+  const name = (r) => (typeof r !== 'string' ? null : r.startsWith('prop:') ? S.PROP_LABELS?.[r.slice(5)] ?? r.slice(5) : S.CAST?.[r]?.label ?? r);
+  const subj = (r) =>
+    Array.isArray(r) ? { kind: 'point', at: r }
+      : r.startsWith('prop:') ? { kind: 'prop', label: name(r) }
+      : { kind: 'person', label: name(r), facing: cast[r]?.a ?? null };
+  const L = { subjects: o.s === undefined ? [] : (Array.isArray(o.s) ? o.s : [o.s]).map(subj) };
+  for (const k of ['rel', 'az', 'dz', 'H', 'sx', 'sy', 'pos']) if (o[k] !== undefined) L[k] = o[k];
+  if (o.tgt !== undefined) L.tgt = typeof o.tgt === 'string' ? name(o.tgt) : o.tgt;
+  if (o.pov) L.pov = name(o.pov);
+  if (o.aim) L.aim = name(o.aim);
+  if (o.face) L.face = Object.entries(o.face).map(([id, a]) => ({ label: name(id), a }));
+  if (o.at) L.at = Object.keys(o.at).map(name);
+  if (o.carry) L.carry = o.carry.map(name);
+  if (o.props) L.props = Object.entries(o.props).map(([id, v]) => ({ label: name('prop:' + id), removed: v === null }));
+  return L;
+}
+
 function cams() {
   const rows = shotRows();
   const cam = makeCamera(S);
@@ -217,6 +239,7 @@ function cams() {
     const { row, variants } = planShot(sh, cam);
     for (const v of variants) row[`actors_${v.tag}`] = actorList(cam, v.st, v.cast);
     if (sh[8].mm != null) row.layout_mm = sh[8].mm;   // 씬 파일이 렌즈를 정해 둠: 컷 표의 렌즈는 쓰이지 않음
+    row.layout = layoutOf(sh, variants[0].cast);
     out.push(row);
   }
   const json = JSON.stringify({ shots: out, zones: Array.isArray(S.ZONES) ? S.ZONES : [], warnings: [...new Set(warn)] });
