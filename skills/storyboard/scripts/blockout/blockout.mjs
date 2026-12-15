@@ -22,6 +22,7 @@
 //   CROWD    군중 설정(lib/crowd.mjs 참고)
 //   buildEnv({add, f, toGl, MAT})  → { look, late? }   공간 모델(add로 forma 줄 추가)
 //   선택: SPACE{SEAT_H}, buildProps(forma, MAT), PROP_MODEL(pid), ALPHA, SIZE_H, DOF_N, VIEWS, PLAN{center, height}
+//   ZONES    [{ name, at:[x,y], r, z? }]   direction.md "방위와 구역"의 구역 위치(이름은 그 줄과 똑같이). 앱 3D 화면에서 구역을 누르면 그리로 간다
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
@@ -218,7 +219,7 @@ function cams() {
     if (sh[8].mm != null) row.layout_mm = sh[8].mm;   // 씬 파일이 렌즈를 정해 둠: 컷 표의 렌즈는 쓰이지 않음
     out.push(row);
   }
-  const json = JSON.stringify({ shots: out, warnings: [...new Set(warn)] });
+  const json = JSON.stringify({ shots: out, zones: Array.isArray(S.ZONES) ? S.ZONES : [], warnings: [...new Set(warn)] });
   const file = opt('--out') ? rest[rest.indexOf('--out') + 1] : null;
   if (file) writeFileSync(file, json, 'utf8'); else console.log(json);
 }
