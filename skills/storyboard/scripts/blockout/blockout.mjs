@@ -9,6 +9,7 @@
 //   plan      위에서 본 배치도를 평면도와 나란히  → blockout/out/plan_check.jpg
 //   shots     컷마다 시작(_a)·끝(_b) 스틸         → blockout/out/stills/, cameras.json
 //             --video 무빙 MP4, --id 군중 ID 패스(그림 단계 엑스트라 판정용)
+//   cams      렌더 없이 숏마다 카메라·인물 배치 계산 → --out <파일> (앱의 3D 뷰·"다시 렌더 필요" 판단용)
 //   sheets    파트별 콘택트 시트                   → blockout/out/sheet_<파트>.jpg
 //   cast      군중 한 명마다 엑스트라 시트 고정 배정 → blockout/crowd_cast.json
 //   all       assets → check → plan → shots → sheets → cast
@@ -32,7 +33,7 @@ import { buildCrowd, idify } from './lib/crowd.mjs';
 import { makeCamera, aperture, presetN, vfov, W, HPX, FPS } from './lib/camera.mjs';
 
 const [workArg, step = 'all', ...rest] = process.argv.slice(2);
-if (!workArg) { console.error('사용법: node blockout.mjs <작업 폴더> <tools|assets|check|plan|shots|sheets|cast|all> [--only 03-B] [--video] [--id]'); process.exit(2); }
+if (!workArg) { console.error('사용법: node blockout.mjs <작업 폴더> <tools|assets|check|plan|shots|cams|sheets|cast|all> [--only 03-B] [--video] [--id]'); process.exit(2); }
 const work = resolve(workArg);
 const B = join(work, 'blockout');
 const opt = (k) => rest.includes(k);
@@ -46,7 +47,7 @@ const rel = (p) => p.replace(/\\/g, '/');
 const J = (p, d) => (existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : d);
 const warn = [];
 
-const T = await ensureTools();
+const T = step === 'cams' ? {} : await ensureTools();   // cams는 렌더하지 않음
 
 // ── 컷 표 + 씬 배치 → 샷 행 [id, size, mm, move, sec, dof, focus, state, o] ──
 function shotRows() {
@@ -122,6 +123,35 @@ function render(job, name) {
 }
 const LOOK = () => (opt('--flat') ? { background: [20, 22, 40] } : J(join(ASSETS, 'env_look.json'), {}));
 
+// ── 숏 한 줄의 카메라·인물 배치(렌더 없이). shots와 cams가 같이 쓴다 ──
+function planShot(sh, cam) {
+  const [id, size, mm, move, sec, dof, focus, state, o, , state2] = sh;
+  const start = cam.frameCam(sh);
+  const camEnd = cam.endCam(sh, start);
+  const end = camEnd ?? (state2 ? start : null);   // 카메라 고정이어도 끝 상태가 있으면 끝(_b)을 렌더
+  const stB = state2 ?? state;
+  const cast = start.cast;
+  const fov = Math.round(vfov(mm) * 100) / 100;
+  const fcA = o.fc ?? (o.s ? (Array.isArray(o.s) ? o.s[0] : o.s) : 'tgt');
+  const fcB = o.fc2 ?? fcA;
+  const row = { id, size, mm, move, sec, dof, focus, state, ...(state2 ? { state2 } : {}), fov_v: fov };
+  const variants = [{ tag: 'a', c: start, fc: fcA, st: state, cast }];
+  if (end) {
+    let cast2 = state2 ? cam.castOf(state2, o.face, o.at) : cast;
+    if (o.carry) {   // 인물이 카메라와 같이 이동하는 샷: 끝 프레임에서 인물도 옮김
+      const dx = end.pos[0] - start.pos[0], dy = end.pos[1] - start.pos[1];
+      cast2 = { ...cast2 };
+      for (const cid of o.carry) cast2[cid] = { ...cast2[cid], pos: [cast2[cid].pos[0] + dx, cast2[cid].pos[1] + dy] };
+    }
+    variants.push({ tag: 'b', c: end, fc: fcB, st: stB, cast: cast2 });
+  }
+  for (const v of variants) {
+    v.F = cam.focusDist(v.fc, v.c.pos, v.c.tgt, v.st, v.cast);
+    row[`cam_${v.tag}`] = { pos: v.c.pos.map((x) => +x.toFixed(2)), target: v.c.tgt.map((x) => +x.toFixed(2)), focus_m: +v.F.toFixed(2) };
+  }
+  return { row, start, end, camEnd, fov, variants };
+}
+
 // ── shots ────────────────────────────────────────────────
 function shots() {
   const rows = shotRows();
@@ -134,35 +164,18 @@ function shots() {
   const camRows = Object.fromEntries(J(camPath, []).map((r) => [r.id, r]));
   let done = 0;
   for (const sh of rows) {
-    const [id, size, mm, move, sec, dof, focus, state, o, , state2] = sh;
+    const [id, size, mm, move, sec, dof, , state, o, , state2] = sh;
     if (only && !only.includes(id)) continue;
-    const start = cam.frameCam(sh);
-    const camEnd = cam.endCam(sh, start);
-    const end = camEnd ?? (state2 ? start : null);   // 카메라 고정이어도 끝 상태가 있으면 끝(_b)을 렌더
-    const stB = state2 ?? state;
-    const cast = start.cast;
+    const { row, start, end, camEnd, fov, variants } = planShot(sh, cam);
     const frames = Math.round(sec * FPS);
-    const fov = Math.round(vfov(mm) * 100) / 100;
     const N = S.DOF_N?.[dof] ?? presetN(presets[dof]?.f);
     const useDof = N < 8;   // 아주 깊은 심도(f/8 이상)는 블러 없이
-    const fcA = o.fc ?? (o.s ? (Array.isArray(o.s) ? o.s[0] : o.s) : 'tgt');
-    const fcB = o.fc2 ?? fcA;
     const keyA = { frame: 0, pos: toGl(start.pos), target: toGl(start.tgt), fov_deg: fov };
     const keyB = end ? { frame: frames - 1, pos: toGl(end.pos), target: toGl(end.tgt), fov_deg: fov, curve: 'ease_in_out' } : null;
-    const base = { op: 'shot', model: rel(join(ASSETS, 'env.glb')), appearance: 'material', actors: actorList(cam, state, cast), width: W, height: HPX, fps: FPS, floor: false, passes: ['rgb', 'depth'], ...LOOK() };
-    const variants = [['a', keyA, start, fcA]];
-    if (keyB) variants.push(['b', keyB, end, fcB]);
-    const row = { id, size, mm, move, sec, dof, focus, state, ...(state2 ? { state2 } : {}), fov_v: fov };
+    const base = { op: 'shot', model: rel(join(ASSETS, 'env.glb')), appearance: 'material', actors: actorList(cam, state, start.cast), width: W, height: HPX, fps: FPS, floor: false, passes: ['rgb', 'depth'], ...LOOK() };
     if (!end) for (const old of [join(STILL, `${id}_b.png`), join(STILL, `${id}_b_depth.png`), join(IDD, `${id}_b.png`)]) if (existsSync(old)) rmSync(old);   // 끝이 없어진 숏의 옛 끝 렌더
-    for (const [tag, key, c, fc] of variants) {
-      const st = tag === 'b' ? stB : state;
-      let cast2 = tag === 'b' && state2 ? cam.castOf(state2, o.face, o.at) : cast;
-      if (tag === 'b' && o.carry) {   // 인물이 카메라와 같이 이동하는 샷: 끝 프레임에서 인물도 옮김
-        const dx = end.pos[0] - start.pos[0], dy = end.pos[1] - start.pos[1];
-        cast2 = { ...cast2 };
-        for (const cid of o.carry) cast2[cid] = { ...cast2[cid], pos: [cast2[cid].pos[0] + dx, cast2[cid].pos[1] + dy] };
-      }
-      const F = cam.focusDist(fc, c.pos, c.tgt, st, cast2);
+    for (const { tag, st, cast: cast2, F } of variants) {
+      const key = tag === 'b' ? keyB : keyA;
       const job = { ...base, actors: actorList(cam, st, cast2), output: rel(join(STILL, `${id}_${tag}.png`)), frame: 0 };
       job.camera = { pos: key.pos, target: key.target, fov_deg: fov };
       if (useDof) job.dof = { focus_distance: Math.round(F * 100) / 100, aperture: Math.round(aperture(mm, N, F) * 1000) / 1000 };
@@ -175,10 +188,9 @@ function shots() {
         continue;
       }
       render(job, `${id}_${tag}`);
-      row[`cam_${tag}`] = { pos: c.pos.map((v) => +v.toFixed(2)), target: c.tgt.map((v) => +v.toFixed(2)), focus_m: +F.toFixed(2) };
     }
     if (video && !idPass && camEnd && !o.carry && !state2) {   // 영상은 카메라 무빙만(숏 안 상태 변화는 시작·끝 스틸로)
-      const F0 = cam.focusDist(fcA, start.pos, start.tgt, state, cast);
+      const F0 = variants[0].F;
       const job = { ...base, passes: ['rgb'], width: 1260, height: 540, output: rel(join(VID, `${id}.mp4`)), start_frame: 0, end_frame: frames - 1, camera_keys: [keyA, keyB], camera_out: rel(join(VID, `${id}_camera.json`)) };
       if (useDof) job.dof = { focus_distance: Math.round(F0 * 100) / 100, aperture: Math.round(aperture(mm, N, F0) * 750) / 1000 };   // 영상은 가로 1260 = 스틸의 0.75배
       for (const fl of [job.output, job.camera_out]) if (existsSync(fl)) rmSync(fl);
@@ -190,6 +202,25 @@ function shots() {
   }
   if (!idPass) writeFileSync(camPath, JSON.stringify(rows.map((r) => camRows[r[0]]).filter(Boolean), null, 1));
   console.log(`렌더 ${done}컷`);
+}
+
+// ── cams: 렌더 없이 지금 컷 표·씬 파일대로 숏마다 카메라·인물 배치를 계산 ──
+// cameras.json(마지막 렌더)과 같은 모양 + actors_a/actors_b(렌더에 넣을 인물·소품). --out <파일>에 JSON으로 쓴다.
+// 앱이 렌더 전에 3D 뷰에 보여 주고, cameras.json과 비교해 "다시 렌더 필요"를 판단할 때 쓴다.
+function cams() {
+  const rows = shotRows();
+  const cam = makeCamera(S);
+  const out = [];
+  for (const sh of rows) {
+    if (only && !only.includes(sh[0])) continue;
+    const { row, variants } = planShot(sh, cam);
+    for (const v of variants) row[`actors_${v.tag}`] = actorList(cam, v.st, v.cast);
+    if (sh[8].mm != null) row.layout_mm = sh[8].mm;   // 씬 파일이 렌즈를 정해 둠: 컷 표의 렌즈는 쓰이지 않음
+    out.push(row);
+  }
+  const json = JSON.stringify({ shots: out, warnings: [...new Set(warn)] });
+  const file = opt('--out') ? rest[rest.indexOf('--out') + 1] : null;
+  if (file) writeFileSync(file, json, 'utf8'); else console.log(json);
 }
 
 // ── check: 렌더 전 콘티 대조 ──────────────────────────────
@@ -415,7 +446,7 @@ async function cast() {
   console.log(`엑스트라 배정: 군중 ${out.length}명, 시트 ${sheetsL.length}장, 같은 시트 최소 간격 ${gaps.length ? Math.min(...gaps).toFixed(1) : '-'}m`);
 }
 
-const STEPS = { tools: async () => console.log(`FormFrame 준비됨: ${T.formframe}`), assets, check, plan, shots, sheets, cast };
+const STEPS = { tools: async () => console.log(`FormFrame 준비됨: ${T.formframe}`), assets, check, plan, shots, cams, sheets, cast };
 const order = step === 'all' ? ['assets', 'check', 'plan', 'shots', 'sheets', 'cast'] : [step];
 for (const s of order) {
   if (!STEPS[s]) { console.error(`모르는 단계: ${s}`); process.exit(2); }
