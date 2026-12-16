@@ -26,6 +26,8 @@
 //   buildEnv({add, f, toGl, MAT})  → { look, late? }   공간 모델(add로 forma 줄 추가). 선택:
 //            씬에 장소 판이 연결돼 있으면(scene.json locations/location) 쓰지 않는다 — 공간은 장소 판의 env.glb를 그대로 쓴다
 //   선택: SPACE{SEAT_H}, buildProps(forma, MAT), PROP_MODEL(pid), ALPHA, SIZE_H, DOF_N, VIEWS, PLAN{center, height}
+//         소품 라이브러리에서 연결한 소품(scene.json props { 소품 id: {id, version} })은 prop_<소품 id>.glb를 그대로 쓴다
+//         (buildProps가 같은 이름을 만들어도 덮어쓰지 않고, PROP_MODEL보다 먼저)
 //         PLAN이 없으면 장소 판의 env_plan.json(location.mjs build가 씀)을 쓴다
 //   ZONES    [{ name, at:[x,y], r, z? }]   direction.md "방위와 구역"의 구역 위치(이름은 그 줄과 똑같이). 앱 3D 화면에서 구역을 누르면 그리로 간다
 //   PROP_LABELS { pid: '한나 잔' }   소품 이름(선택). 앱이 숏의 시점 해석을 "한나 잔 · 서쪽에서"처럼 보여 줄 때 쓴다
@@ -68,6 +70,8 @@ const usedLocs = () => [...new Set(Object.keys(S.STATES ?? {}).map(locOf))];
 /** [장소(null=기본), 군중 설정] */
 const crowdConfigs = () => [[null, S.CROWD], ...Object.entries(S.CROWDS ?? {})].filter(([, c]) => c);
 const hasCrowd = (loc) => (loc ? Boolean(S.CROWDS?.[loc]) : Boolean(S.CROWD) || existsSync(join(ASSETS, 'crowd.glb')));   // 군중 설정이 없는 옛 씬도 만들어 둔 crowd.glb는 쓴다
+/** scene.json props: { 소품 id: { id: 'PRP-02', version: 1 } } — 소품 라이브러리에서 연결한 소품 */
+const LIB_PROPS = SCN.props && typeof SCN.props === 'object' ? SCN.props : {};
 const crowdJson = (loc) => join(OUT, loc ? `crowd_${loc}.json` : 'crowd.json');
 
 const T = step === 'cams' ? {} : await ensureTools();   // cams는 렌더하지 않음
@@ -107,7 +111,9 @@ function assets() {
   const forma = formaRunner(T.forma, ASSETS, S.ALPHA ?? { glass: 0.16 });
   for (const [id, c] of Object.entries(S.CAST)) for (const pose of ['stand', 'sit'])
     forma(`char_${id}_${pose}`, `units("m")\n${person(id, c, pose, { name: id, c: c.color }, '', true, SEAT_H)}\n`);
-  S.buildProps?.(forma, MAT);
+  // 소품 라이브러리에서 연결한 소품(scene.json props)은 앱이 복사해 두었으니 씬 파일의 buildProps가 덮어쓰지 않게 한다
+  const linked = new Set(Object.keys(LIB_PROPS).map((pid) => `prop_${pid}`));
+  S.buildProps?.((name, ...a) => (linked.has(name) ? console.log(`${name}.glb  (소품 라이브러리 — 그대로 씀)`) : forma(name, ...a)), MAT);
   // 공간: 씬 파일에 buildEnv가 있으면 여기서 만들고, 없으면 장소 판에서 복사된 env.glb를 쓴다
   const E = ['units("m")'];
   const env = S.buildEnv ? S.buildEnv({ add: (s) => E.push(s), f, toGl, MAT }) : null;
@@ -130,14 +136,15 @@ function assets() {
     forma('env', E.join('\n') + '\n', false);
     forma('env_id', idify(E).join('\n') + '\n', false);
   }
-  for (const fn of readdirSync(ASSETS).filter((n) => /^(char|prop)_.*\.forma$/.test(n) && !n.includes('_occ'))) {
+  for (const fn of readdirSync(ASSETS).filter((n) => /^(char|prop)_.*\.forma$/.test(n) && !n.includes('_occ') && !linked.has(n.replace('.forma', '')))) {
     const occ = readFileSync(join(ASSETS, fn), 'utf8').replace(/color=\([^)]*\)/g, 'color=(0,0,0)');
     forma(fn.replace('.forma', '_occ'), occ);
   }
 }
 
 // ── 렌더 공통 ────────────────────────────────────────────
-const propModel = S.PROP_MODEL ?? ((pid) => `prop_${pid}`);
+// 소품 라이브러리에서 연결한 소품은 prop_<소품 id>.glb(앱이 복사), 나머지는 씬 파일 PROP_MODEL
+const propModel = (pid) => (LIB_PROPS[pid] ? `prop_${pid}` : (S.PROP_MODEL ?? ((p) => `prop_${p}`))(pid));
 function actorList(cam, state, cast) {
   const loc = locOf(state);
   const A = hasCrowd(loc) ? [{ label: 'crowd', model: rel(join(envDir(loc), 'crowd.glb')), offset: [0, 0, 0], rot_deg: [0, 0, 0] }] : [];

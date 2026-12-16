@@ -138,6 +138,18 @@ description: 씬 데이터셋(콘티 docx 3종·캐릭터·배경·프랍)으로
 4. `all`: 빌드 → `plan` → `preview`. **`preview/sheet.jpg`를 직접 본다**: 원화와 3D 시점이 나란히 있다. 큰 덩어리(벽·창·바·무대)의 위치·방향·비율이 원화와 맞을 때까지 고친다. 평면도가 없으면 `preview/plan_sheet.jpg`의 위에서 본 배치가 "추정 배치도"가 된다.
 5. 끝낼 때 작업자에게 대조 시트를 보여 주고, 추정 중 그림에 영향이 큰 것부터 **검수 요청**으로 올린다. 확정(새 판)은 작업자가 앱에서 한다.
 
+## 소품 모델링 (소품 라이브러리)
+
+가구·소품은 처음엔 장소 안에 만든다. **따로 만들어 달라고 한 소품만** 작품의 소품 라이브러리(`<작품>/_props/PRP-NN/`)에 들어간다. 판·초안·확정은 장소와 같다(`draft/`에서 만들고 작업자가 확정).
+
+원본은 `draft/source/prop.mjs`(형식: `<스킬>/scripts/prop.mjs` 머리말 — `buildProp`, `SIZE`, `NOTE`(원점·앞 방향), `REFS`). 실행: `node <스킬>/scripts/prop.mjs . <build|preview|all|start|spec>`.
+
+1. 처음이면 `start`로 예시(`templates/prop_source.mjs`)를 받고 `spec`으로 forma 문법을 본다.
+2. 턴어라운드·레퍼런스의 앞·옆·뒤를 모두 보고 실제 치수(m)를 정한다. 블록아웃용이라 실루엣·비율·크기가 먼저다.
+3. `all`을 돌리고 `preview/sheet.jpg`(레퍼런스 + 네 방향 + 3/4)를 직접 보며 맞을 때까지 고친다. 추정은 `source/notes.md`에.
+
+씬에서는 장소 블록아웃 화면의 **소품 연결**로 씬 파일의 소품(STATES의 소품 id) 대신 쓴다: `scene.json`의 `props: { 소품 id: { id, version } }`, 모델은 `blockout/assets/prop_<소품 id>.glb`. 씬 파일에서 그 소품을 놓는 원점은 소품의 `NOTE`를 따른다.
+
 ## 4~5단계 (만드는 중)
 
 | 단계 | 내용 |
