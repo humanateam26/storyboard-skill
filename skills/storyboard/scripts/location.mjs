@@ -5,7 +5,7 @@
 // <판 폴더>는 작품/_locations/LOC-NN/draft(만드는 중) 또는 v00N. 그 안의 source/env.mjs가 원본이다.
 //
 // 단계
-//   build     source/env.mjs → env.glb · env_id.glb · env_look.json · zones.json · env_plan.json
+//   build     source/env.mjs → env.glb · env_id.glb · env_look.json · zones.json · env_plan.json · env_build.json(원본 해시)
 //   plan      위에서 본 렌더를 평면도와 나란히                  → plan.png, preview/plan_sheet.jpg
 //   preview   위에서 본 것 · 동서남북 · VIEWS 시점 렌더 + 원화 대조 → preview/*.png, preview/sheet.jpg, thumbnail.png
 //   all       build → plan → preview
@@ -22,7 +22,8 @@
 //
 // 장소 판은 씬과 따로다: 인물·군중·카메라는 씬 파일(blockout/scene.mjs)이 정하고, 앱이 판의 env.glb 등을
 // 씬의 blockout/assets/로 복사해 블록아웃이 그대로 쓴다.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -45,6 +46,25 @@ const warn = [];
 const T = await ensureTools();
 const planCam = () => ({ center: L.PLAN?.center ?? [0, 0], height: L.PLAN?.height ?? 60, fov: L.PLAN?.fov ?? 46 });
 
+/** source/ 아래 .mjs·.js·.json 파일(경로 순)의 해시 */
+function sourceHash() {
+  const files = [];
+  const walk = (rel) => {
+    for (const e of readdirSync(join(dir, ...rel.split('/')), { withFileTypes: true })) {
+      const r = `${rel}/${e.name}`;
+      if (e.isDirectory()) walk(r);
+      else if (/\.(mjs|js|json)$/i.test(e.name)) files.push(r);
+    }
+  };
+  walk('source');
+  const h = createHash('sha1');
+  for (const r of files.sort()) {
+    const fileHash = createHash('sha1').update(readFileSync(join(dir, ...r.split('/')))).digest('hex');
+    h.update(`${r}\n${fileHash}\n`);
+  }
+  return h.digest('hex');
+}
+
 // ── build ─────────────────────────────────────────────────
 function build() {
   const forma = formaRunner(T.forma, dir, L.ALPHA ?? { glass: 0.16 });
@@ -62,6 +82,8 @@ function build() {
   const out = zones.map((z) => ({ ...(old[z.name] ?? {}), name: z.name, at: z.at, r: z.r, ...(z.z != null ? { z: z.z } : {}) }));
   for (const n of Object.keys(old)) if (!zones.some((z) => z.name === n)) warn.push(`구역 "${n}"이 원본 ZONES에서 빠짐 — zones.json에서도 뺌`);
   writeFileSync(join(dir, 'zones.json'), JSON.stringify(out, null, 2) + '\n');
+  // 이 원본으로 빌드했다는 표시(앱이 "원본이 바뀐 뒤 빌드하지 않음"을 판단). 앱 서버의 sourceHash와 같은 계산
+  writeFileSync(join(dir, 'env_build.json'), JSON.stringify({ source: sourceHash(), at: new Date().toISOString() }, null, 1));
   console.log(`세트: env.glb · env_id.glb, 구역 ${out.length}개`);
 }
 
