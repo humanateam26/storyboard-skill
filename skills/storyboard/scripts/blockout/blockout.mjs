@@ -16,12 +16,17 @@
 //
 // 씬 파일(blockout/scene.mjs)이 내보내는 것
 //   CAST     { id: {label, kind:'M'|'F', H, build, color:[r,g,b]} }   주요 인물 체형·범례 색
-//   STATES   { 상태: { cast: { id: {pos:[x,y], z, pose:'stand'|'sit', a} }, props: { pid: {pos,z,rot} | {on, fwd, h} } } }
+//   STATES   { 상태: { loc?, cast: { id: {pos:[x,y], z, pose:'stand'|'sit', a} }, props: { pid: {pos,z,rot} | {on, fwd, h} } } }
+//            loc: 이 상태의 장소 코드(한 씬에 장소가 여럿일 때, 예 'LOC-03'). 없거나 기본 장소면 blockout/assets/env.glb,
+//                 다른 장소면 blockout/assets/loc/<코드>/env.glb(앱이 장소 판에서 복사). 좌표는 그 장소의 좌표
 //   SHOTS    { '03-B': { st, st2?, s, az|rel, H, dz, sx, sy, mv, fc, fc2, face, at, carry, props, pos, tgt, pov, aim } }
 //            st2: 끝 상태(선택). 숏 안에서 소품·자세가 바뀌면(상자를 내림) 끝(_b)을 이 상태로 렌더 — 카메라가 고정이어도 _b를 만든다
-//   CROWD    군중 설정(lib/crowd.mjs 참고)
-//   buildEnv({add, f, toGl, MAT})  → { look, late? }   공간 모델(add로 forma 줄 추가)
+//            st와 st2는 같은 장소여야 한다
+//   CROWD    기본 장소의 군중 설정(lib/crowd.mjs 참고).  CROWDS { 'LOC-03': {...} }  다른 장소의 군중(선택)
+//   buildEnv({add, f, toGl, MAT})  → { look, late? }   공간 모델(add로 forma 줄 추가). 선택:
+//            씬에 장소 판이 연결돼 있으면(scene.json locations/location) 쓰지 않는다 — 공간은 장소 판의 env.glb를 그대로 쓴다
 //   선택: SPACE{SEAT_H}, buildProps(forma, MAT), PROP_MODEL(pid), ALPHA, SIZE_H, DOF_N, VIEWS, PLAN{center, height}
+//         PLAN이 없으면 장소 판의 env_plan.json(location.mjs build가 씀)을 쓴다
 //   ZONES    [{ name, at:[x,y], r, z? }]   direction.md "방위와 구역"의 구역 위치(이름은 그 줄과 똑같이). 앱 3D 화면에서 구역을 누르면 그리로 간다
 //   PROP_LABELS { pid: '한나 잔' }   소품 이름(선택). 앱이 숏의 시점 해석을 "한나 잔 · 서쪽에서"처럼 보여 줄 때 쓴다
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, readdirSync } from 'node:fs';
@@ -49,6 +54,22 @@ const rel = (p) => p.replace(/\\/g, '/');
 const J = (p, d) => (existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : d);
 const warn = [];
 
+// ── 장소: 상태마다 어느 장소 세트로 렌더하나 ─────────────────
+// scene.json locations [{id, version, default}] (옛 형식 location {id, version} = 기본 장소 하나)
+const SCN = J(join(work, 'scene.json'), {});
+const LOCS = Array.isArray(SCN.locations) ? SCN.locations : SCN.location?.id ? [{ ...SCN.location, default: true }] : [];
+const DEFAULT_LOC = (LOCS.find((l) => l.default) ?? LOCS[0])?.id ?? null;
+const baseState = (st) => String(st).split('@')[0];
+/** 상태의 장소 코드. 기본 장소면 null */
+const locOf = (st) => { const l = S.STATES?.[st]?.loc ?? S.STATES?.[baseState(st)]?.loc; return l && l !== DEFAULT_LOC ? l : null; };
+const envDir = (loc) => (loc ? join(ASSETS, 'loc', loc) : ASSETS);
+const envOf = (st) => envDir(locOf(st));
+const usedLocs = () => [...new Set(Object.keys(S.STATES ?? {}).map(locOf))];
+/** [장소(null=기본), 군중 설정] */
+const crowdConfigs = () => [[null, S.CROWD], ...Object.entries(S.CROWDS ?? {})].filter(([, c]) => c);
+const hasCrowd = (loc) => (loc ? Boolean(S.CROWDS?.[loc]) : Boolean(S.CROWD) || existsSync(join(ASSETS, 'crowd.glb')));   // 군중 설정이 없는 옛 씬도 만들어 둔 crowd.glb는 쓴다
+const crowdJson = (loc) => join(OUT, loc ? `crowd_${loc}.json` : 'crowd.json');
+
 const T = step === 'cams' ? {} : await ensureTools();   // cams는 렌더하지 않음
 
 // ── 컷 표 + 씬 배치 → 샷 행 [id, size, mm, move, sec, dof, focus, state, o] ──
@@ -61,6 +82,7 @@ function shotRows() {
     if (!o) { warn.push(`${c.cut}: 블록아웃 배치(SHOTS)가 없음`); continue; }
     if (!S.STATES[o.st]) { warn.push(`${c.cut}: 상태 ${o.st}가 STATES에 없음`); continue; }
     if (o.st2 && !S.STATES[o.st2]) { warn.push(`${c.cut}: 끝 상태 ${o.st2}가 STATES에 없음`); continue; }
+    if (o.st2 && locOf(o.st) !== locOf(o.st2)) { warn.push(`${c.cut}: 시작 상태 ${o.st}와 끝 상태 ${o.st2}의 장소가 다름 — 한 숏은 한 장소에서`); continue; }
     rows.push([c.cut, c.camera.size, o.mm ?? parseFloat(c.camera.mm), c.camera.move, c.dur, c.dof.preset, c.dof.focus, o.st, o, c, o.st2 ?? null]);
   }
   for (const k of Object.keys(S.SHOTS)) if (!cuts.some((c) => c.cut === k)) warn.push(`${k}: SHOTS에는 있는데 컷 표에 없음`);
@@ -86,17 +108,28 @@ function assets() {
   for (const [id, c] of Object.entries(S.CAST)) for (const pose of ['stand', 'sit'])
     forma(`char_${id}_${pose}`, `units("m")\n${person(id, c, pose, { name: id, c: c.color }, '', true, SEAT_H)}\n`);
   S.buildProps?.(forma, MAT);
+  // 공간: 씬 파일에 buildEnv가 있으면 여기서 만들고, 없으면 장소 판에서 복사된 env.glb를 쓴다
   const E = ['units("m")'];
-  const env = S.buildEnv({ add: (s) => E.push(s), f, toGl, MAT });
-  writeFileSync(join(ASSETS, 'env_look.json'), JSON.stringify(env.look ?? {}, null, 1));
-  const crowd = buildCrowd(S.CROWD, { SEAT_H });
-  console.log(`crowd=${crowd.people.length} (자리를 다시 잡은 사람 ${crowd.relocated})`);
-  if (env.late) console.log(`late=${env.late(crowd.people.filter((q) => q.z === 0 && !q.hidden).map((q) => [q.x, q.y]))}`);
-  writeFileSync(join(OUT, 'crowd.json'), JSON.stringify(crowd.people, null, 0).replace(/},{/g, '},\n{'));
-  forma('env', E.join('\n') + '\n', false);
-  forma('crowd', crowd.lines.join('\n') + '\n', false);
-  forma('env_id', idify(E).join('\n') + '\n', false);
-  forma('crowd_id', idify(crowd.lines).join('\n') + '\n', false);
+  const env = S.buildEnv ? S.buildEnv({ add: (s) => E.push(s), f, toGl, MAT }) : null;
+  if (env) writeFileSync(join(ASSETS, 'env_look.json'), JSON.stringify(env.look ?? {}, null, 1));
+  for (const loc of usedLocs()) {
+    if (!loc && env) continue;
+    if (!existsSync(join(envDir(loc), 'env.glb'))) warn.push(`${loc ?? DEFAULT_LOC ?? '기본 장소'}: 공간 모델(${rel(join(envDir(loc), 'env.glb'))})이 없음 — 앱에서 장소를 연결하거나 씬 파일에 buildEnv를 쓰세요`);
+  }
+  for (const [loc, cfg] of crowdConfigs()) {
+    const crowd = buildCrowd(cfg, { SEAT_H });
+    console.log(`crowd${loc ? ` ${loc}` : ''}=${crowd.people.length} (자리를 다시 잡은 사람 ${crowd.relocated})`);
+    if (!loc && env?.late) console.log(`late=${env.late(crowd.people.filter((q) => q.z === 0 && !q.hidden).map((q) => [q.x, q.y]))}`);
+    writeFileSync(crowdJson(loc), JSON.stringify(crowd.people, null, 0).replace(/},{/g, '},\n{'));
+    mkdirSync(envDir(loc), { recursive: true });
+    const cf = loc ? formaRunner(T.forma, envDir(loc), S.ALPHA ?? { glass: 0.16 }) : forma;
+    cf('crowd', crowd.lines.join('\n') + '\n', false);
+    cf('crowd_id', idify(crowd.lines).join('\n') + '\n', false);
+  }
+  if (env) {
+    forma('env', E.join('\n') + '\n', false);
+    forma('env_id', idify(E).join('\n') + '\n', false);
+  }
   for (const fn of readdirSync(ASSETS).filter((n) => /^(char|prop)_.*\.forma$/.test(n) && !n.includes('_occ'))) {
     const occ = readFileSync(join(ASSETS, fn), 'utf8').replace(/color=\([^)]*\)/g, 'color=(0,0,0)');
     forma(fn.replace('.forma', '_occ'), occ);
@@ -106,7 +139,8 @@ function assets() {
 // ── 렌더 공통 ────────────────────────────────────────────
 const propModel = S.PROP_MODEL ?? ((pid) => `prop_${pid}`);
 function actorList(cam, state, cast) {
-  const A = [{ label: 'crowd', model: rel(join(ASSETS, 'crowd.glb')), offset: [0, 0, 0], rot_deg: [0, 0, 0] }];
+  const loc = locOf(state);
+  const A = hasCrowd(loc) ? [{ label: 'crowd', model: rel(join(envDir(loc), 'crowd.glb')), offset: [0, 0, 0], rot_deg: [0, 0, 0] }] : [];
   for (const [id, c] of Object.entries(cast)) A.push({ label: id, model: rel(join(ASSETS, `char_${id}_${c.pose}.glb`)), offset: toGl([c.pos[0], c.pos[1], c.z]), rot_deg: [0, -c.a, 0] });
   for (const [pid, p0] of Object.entries(S.STATES[state].props ?? {})) {
     const p = cam.heldPos(p0, cast);
@@ -116,6 +150,7 @@ function actorList(cam, state, cast) {
 }
 function render(job, name) {
   mkdirSync(JOBS, { recursive: true });
+  if (!existsSync(job.model)) throw new Error(`${name}: 공간 모델이 없음 ${job.model} — 앱에서 장소를 연결하거나 assets를 먼저 하세요`);
   const file = join(JOBS, `${name}.json`);
   writeFileSync(file, JSON.stringify(job, null, 1));
   for (const o of [job.output, job.output.replace('.png', '_depth.png')]) if (existsSync(o)) rmSync(o);
@@ -123,7 +158,7 @@ function render(job, name) {
   if (j.error) throw new Error(`${name}: ${j.error}`);
   return j;
 }
-const LOOK = () => (opt('--flat') ? { background: [20, 22, 40] } : J(join(ASSETS, 'env_look.json'), {}));
+const LOOK = (st) => (opt('--flat') ? { background: [20, 22, 40] } : J(join(envOf(st), 'env_look.json'), {}));
 
 // ── 숏 한 줄의 카메라·인물 배치(렌더 없이). shots와 cams가 같이 쓴다 ──
 function planShot(sh, cam) {
@@ -174,7 +209,7 @@ function shots() {
     const useDof = N < 8;   // 아주 깊은 심도(f/8 이상)는 블러 없이
     const keyA = { frame: 0, pos: toGl(start.pos), target: toGl(start.tgt), fov_deg: fov };
     const keyB = end ? { frame: frames - 1, pos: toGl(end.pos), target: toGl(end.tgt), fov_deg: fov, curve: 'ease_in_out' } : null;
-    const base = { op: 'shot', model: rel(join(ASSETS, 'env.glb')), appearance: 'material', actors: actorList(cam, state, start.cast), width: W, height: HPX, fps: FPS, floor: false, passes: ['rgb', 'depth'], ...LOOK() };
+    const base = { op: 'shot', model: rel(join(envOf(state), 'env.glb')), appearance: 'material', actors: actorList(cam, state, start.cast), width: W, height: HPX, fps: FPS, floor: false, passes: ['rgb', 'depth'], ...LOOK(state) };
     if (!end) for (const old of [join(STILL, `${id}_b.png`), join(STILL, `${id}_b_depth.png`), join(IDD, `${id}_b.png`)]) if (existsSync(old)) rmSync(old);   // 끝이 없어진 숏의 옛 끝 렌더
     for (const { tag, st, cast: cast2, F } of variants) {
       const key = tag === 'b' ? keyB : keyA;
@@ -183,7 +218,7 @@ function shots() {
       if (useDof) job.dof = { focus_distance: Math.round(F * 100) / 100, aperture: Math.round(aperture(mm, N, F) * 1000) / 1000 };
       if (idPass) {
         mkdirSync(IDD, { recursive: true });
-        Object.assign(job, { actors: job.actors.map((a) => ({ ...a, model: a.model.replace('.glb', a.label === 'crowd' ? '_id.glb' : '_occ.glb') })), model: rel(join(ASSETS, 'env_id.glb')), output: rel(join(IDD, `${id}_${tag}.png`)), passes: ['rgb'],
+        Object.assign(job, { actors: job.actors.map((a) => ({ ...a, model: a.model.replace('.glb', a.label === 'crowd' ? '_id.glb' : '_occ.glb') })), model: rel(join(envOf(st), 'env_id.glb')), output: rel(join(IDD, `${id}_${tag}.png`)), passes: ['rgb'],
           background: { top: [0, 0, 0], horizon: [0, 0, 0], bottom: [0, 0, 0] }, tonemap: false, shadows: false, ssao: false });
         for (const k of ['dof', 'point_lights', 'spot_lights', 'material_overrides', 'material_keys', 'light_keys', 'bloom', 'tonemap_mode', 'exposure']) delete job[k];
         render(job, `${id}_${tag}_id`);
@@ -240,6 +275,8 @@ function cams() {
     for (const v of variants) row[`actors_${v.tag}`] = actorList(cam, v.st, v.cast);
     if (sh[8].mm != null) row.layout_mm = sh[8].mm;   // 씬 파일이 렌즈를 정해 둠: 컷 표의 렌즈는 쓰이지 않음
     row.layout = layoutOf(sh, variants[0].cast);
+    const loc = locOf(sh[7]);
+    if (loc) row.loc = loc;   // 기본 장소가 아닌 숏만: 앱 3D 화면이 그 장소 세트로 바꾼다
     out.push(row);
   }
   const cast = Object.fromEntries(Object.entries(S.CAST ?? {}).map(([id, c]) => [id, c?.label ?? id]));   // 인물 id → 이름(앱의 숏 연결 점검)
@@ -322,25 +359,30 @@ function check() {
 // ── plan: 위에서 본 배치도 + 평면도 ────────────────────────
 async function plan() {
   const { openBrowser, fileUrl } = await import('../lib/browser.mjs');
-  const P = S.PLAN ?? {};
-  const center = P.center ?? [0, 0], height = P.height ?? 60, fovd = P.fov ?? 46;
+  // 위에서 보는 카메라: 기본 장소는 씬 파일 PLAN(없으면 장소 판의 env_plan.json), 다른 장소는 그 장소의 env_plan.json
+  const planOf = (loc) => {
+    const P = (!loc && S.PLAN) || J(join(envDir(loc), 'env_plan.json'), {});
+    return { center: P.center ?? [0, 0], height: P.height ?? 60, fovd: P.fov ?? 46 };
+  };
   const PW = 1600, PH = 1200;
   const dir = join(OUT, 'plan'); mkdirSync(dir, { recursive: true });
   const cam = makeCamera(S);
   const rows = existsSync(join(work, 'cuts.json')) ? shotRows() : [];
   const states = Object.keys(S.STATES).filter((k) => !k.includes('@'));
-  const tanV = Math.tan((fovd * Math.PI) / 360), tanH = tanV * (PW / PH);
-  const proj = ([x, y], z) => { const d = height - z; return [PW / 2 + ((x - center[0]) / (d * tanH)) * (PW / 2), PH / 2 - ((y - center[1]) / (d * tanV)) * (PH / 2)]; };
   const tiles = [];
   for (const st of states) {
+    const loc = locOf(st);
+    const { center, height, fovd } = planOf(loc);
+    const tanV = Math.tan((fovd * Math.PI) / 360), tanH = tanV * (PW / PH);
+    const proj = ([x, y], z) => { const d = height - z; return [PW / 2 + ((x - center[0]) / (d * tanH)) * (PW / 2), PH / 2 - ((y - center[1]) / (d * tanV)) * (PH / 2)]; };
     const cast = cam.castOf(st);
-    const job = { op: 'shot', model: rel(join(ASSETS, 'env.glb')), appearance: 'material', width: PW, height: PH, fps: FPS, floor: false, passes: ['rgb'],
-      actors: actorList(cam, st, cast), ...LOOK(), output: rel(join(dir, `${st}.png`)), frame: 0,
+    const job = { op: 'shot', model: rel(join(envOf(st), 'env.glb')), appearance: 'material', width: PW, height: PH, fps: FPS, floor: false, passes: ['rgb'],
+      actors: actorList(cam, st, cast), ...LOOK(st), output: rel(join(dir, `${st}.png`)), frame: 0,
       camera: { pos: toGl([center[0], center[1] - 0.1, height]), target: toGl([center[0], center[1], 0]), fov_deg: fovd } };
     render(job, `plan_${st}`);
     const labels = Object.entries(cast).map(([id, c]) => { const [px, py] = proj(c.pos, c.z); return { name: S.CAST[id]?.label ?? id, px, py, pose: c.pose, color: S.CAST[id]?.color ?? [1, 1, 1] }; });
     const used = rows.filter((r) => r[7] === st || r[7].startsWith(st + '@')).map((r) => r[0]);
-    tiles.push({ st, img: join(dir, `${st}.png`), labels, used });
+    tiles.push({ st, loc, img: join(dir, `${st}.png`), labels, used });
   }
   const ds = J(join(work, 'scene.json'), {}).dataset;
   const A = J(join(work, 'assets.json'), null);
@@ -366,7 +408,7 @@ async function plan() {
     }
     return out.join('');
   };
-  const cells = tiles.map((t) => `<div class="t"><div class="pv" style="height:${th}px"><img src="${fileUrl(t.img)}">${placeLabels(t.labels)}</div><b>${E(t.st)} — ${E(t.used.join(' ') || '쓰는 숏 없음')}</b></div>`).join('');
+  const cells = tiles.map((t) => `<div class="t"><div class="pv" style="height:${th}px"><img src="${fileUrl(t.img)}">${placeLabels(t.labels)}</div><b>${E(t.st)}${t.loc ? ` · ${E(t.loc)}` : ""} — ${E(t.used.join(' ') || '쓰는 숏 없음')}</b></div>`).join('');
   const html = `<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#222;width:${tw * 2 + 12}px;display:grid;grid-template-columns:repeat(2,${tw}px);gap:4px;padding:4px;font:15px "Malgun Gothic",sans-serif}
 .t{position:relative;background:#000}.t img{width:100%;display:block}.ref img{height:${th}px;object-fit:contain}.pv{position:relative;overflow:hidden}
 b{display:block;color:#fff;padding:4px 8px;background:#111}i{position:absolute;font-style:normal;background:rgba(0,0,0,.78);color:#fff;padding:0 5px;height:19px;line-height:19px;border-left:4px solid;font-size:13px;white-space:nowrap;box-sizing:border-box}s{position:absolute;width:9px;height:9px;margin:-5px 0 0 -5px;border-radius:50%;border:1.5px solid #fff;box-sizing:border-box}</style>${refs}${cells}`;
@@ -417,7 +459,7 @@ async function cast() {
   const { openBrowser, fileUrl } = await import('../lib/browser.mjs');
   const A = J(join(work, 'assets.json'), null), ds = J(join(work, 'scene.json'), {}).dataset;
   if (!A || !ds) throw new Error('assets.json이나 scene.json의 데이터셋 경로가 없습니다 — 먼저 시작 단계를 하세요');
-  const cfg = S.CROWD.sheets ?? {};
+  const cfg = S.CROWD?.sheets ?? {};
   const kindOf = cfg.kindOf ?? ((id) => (id[0] === 'M' ? 'm' : 'f'));
   // 파일 경로 순(코드 포인트 순)으로 — 배정의 동점 처리 순서가 이것으로 정해진다
   const extras = A.characters.filter((c) => c.role === 'extra' && c.id).sort((p, q) => (p.file < q.file ? -1 : p.file > q.file ? 1 : 0));
@@ -438,37 +480,52 @@ async function cast() {
           s += 0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2]; n++; }
         out.push(n ? s / n : 128); } return out; })()`);
   } finally { await b.close(); }
-  const tones = Object.keys(S.CROWD.tones).sort((p, q) => { const L = (c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]; return L(S.CROWD.tones[p]) - L(S.CROWD.tones[q]); });
-  const sheetsL = extras.map((e, i) => ({ id: e.id, k: kindOf(e.id), luma: Math.round(lum[i]), file: e.file }));
-  // 성별마다 밝기 순으로 톤을 나눈다(톤 2개면 중앙값 기준). 경계에 걸린 시트는 씬 CROWD.sheets.tone으로 고정할 수 있다
-  for (const k of new Set(sheetsL.map((s) => s.k))) {
-    const g = sheetsL.filter((s) => s.k === k).sort((p, q) => p.luma - q.luma);
-    if (tones.length === 2) { const cut = g[Math.floor(g.length * 0.5)].luma; for (const s of g) s.tone = s.luma < cut ? tones[0] : tones[1]; }
-    else g.forEach((s, i) => { s.tone = tones[Math.min(tones.length - 1, Math.floor((i / g.length) * tones.length))]; });
-  }
-  for (const s of sheetsL) if (cfg.tone?.[s.id]) { s.tone = cfg.tone[s.id]; s.pinned = true; }
-  const reserved = cfg.reserved ?? [], roleSheets = cfg.roles ?? {};
-  const people = J(join(OUT, 'crowd.json'), null);
-  if (!people) throw new Error('blockout/out/crowd.json이 없습니다 — 먼저 assets 단계를 하세요');
-  const uses = Object.fromEntries(sheetsL.map((s) => [s.id, []]));
-  const roleN = {};
-  const out = [];
-  for (const c of people) {
-    if (roleSheets[c.role]) { const L = roleSheets[c.role]; out.push({ ...c, sheet: L[(roleN[c.role] = (roleN[c.role] ?? -1) + 1) % L.length] }); continue; }
-    const pool = sheetsL.filter((s) => s.k === c.k && s.tone === c.tone && !reserved.includes(s.id));
-    if (!pool.length) { warn.push(`군중 ${c.i}: 맞는 시트 없음(${c.k}/${c.tone})`); out.push({ ...c, sheet: null }); continue; }
-    const minUse = Math.min(...pool.map((s) => uses[s.id].length));
-    let best = null, bestD = -1;
-    for (const s of pool.filter((p) => uses[p.id].length === minUse)) {
-      const d = uses[s.id].length ? Math.min(...uses[s.id].map(([x, y]) => Math.hypot(x - c.x, y - c.y))) : 1e9;
-      if (d > bestD) { bestD = d; best = s; }
+  const L = (c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+  // 군중 하나(장소 하나)마다: 그 군중 설정의 톤으로 시트를 나누고, 사람마다 시트를 고정 배정
+  const assign = (crowdCfg, people) => {
+    const cfg = crowdCfg.sheets ?? {};
+    const tones = Object.keys(crowdCfg.tones).sort((p, q) => L(crowdCfg.tones[p]) - L(crowdCfg.tones[q]));
+    const sheetsL = extras.map((e, i) => ({ id: e.id, k: kindOf(e.id), luma: Math.round(lum[i]), file: e.file }));
+    // 성별마다 밝기 순으로 톤을 나눈다(톤 2개면 중앙값 기준). 경계에 걸린 시트는 씬 CROWD.sheets.tone으로 고정할 수 있다
+    for (const k of new Set(sheetsL.map((s) => s.k))) {
+      const g = sheetsL.filter((s) => s.k === k).sort((p, q) => p.luma - q.luma);
+      if (tones.length === 2) { const cut = g[Math.floor(g.length * 0.5)].luma; for (const s of g) s.tone = s.luma < cut ? tones[0] : tones[1]; }
+      else g.forEach((s, i) => { s.tone = tones[Math.min(tones.length - 1, Math.floor((i / g.length) * tones.length))]; });
     }
-    uses[best.id].push([c.x, c.y]);
-    out.push({ ...c, sheet: best.id });
+    for (const s of sheetsL) if (cfg.tone?.[s.id]) { s.tone = cfg.tone[s.id]; s.pinned = true; }
+    const reserved = cfg.reserved ?? [], roleSheets = cfg.roles ?? {};
+    const uses = Object.fromEntries(sheetsL.map((s) => [s.id, []]));
+    const roleN = {};
+    const out = [];
+    for (const c of people) {
+      if (roleSheets[c.role]) { const R = roleSheets[c.role]; out.push({ ...c, sheet: R[(roleN[c.role] = (roleN[c.role] ?? -1) + 1) % R.length] }); continue; }
+      const pool = sheetsL.filter((s) => s.k === c.k && s.tone === c.tone && !reserved.includes(s.id));
+      if (!pool.length) { warn.push(`군중 ${c.i}: 맞는 시트 없음(${c.k}/${c.tone})`); out.push({ ...c, sheet: null }); continue; }
+      const minUse = Math.min(...pool.map((s) => uses[s.id].length));
+      let best = null, bestD = -1;
+      for (const s of pool.filter((p) => uses[p.id].length === minUse)) {
+        const d = uses[s.id].length ? Math.min(...uses[s.id].map(([x, y]) => Math.hypot(x - c.x, y - c.y))) : 1e9;
+        if (d > bestD) { bestD = d; best = s; }
+      }
+      uses[best.id].push([c.x, c.y]);
+      out.push({ ...c, sheet: best.id });
+    }
+    return { sheetsL, out, uses };
+  };
+  // 기본 장소 군중은 예전 모양 그대로 { sheets, crowd }. 다른 장소 군중은 crowd에 loc를 붙여 뒤에 잇고, 그 장소의 톤 나눔은 sheetsByLoc에
+  let main = null;
+  const crowdAll = [], sheetsByLoc = {}, gaps = [];
+  for (const [loc, crowdCfg] of crowdConfigs()) {
+    const people = J(crowdJson(loc), null);
+    if (!people) throw new Error(`${rel(crowdJson(loc))}이 없습니다 — 먼저 assets 단계를 하세요`);
+    const r = assign(crowdCfg, people);
+    if (!loc) main = r; else sheetsByLoc[loc] = r.sheetsL;
+    crowdAll.push(...(loc ? r.out.map((c) => ({ ...c, loc })) : r.out));
+    gaps.push(...Object.values(r.uses).filter((u) => u.length > 1).map((u) => Math.min(...u.flatMap((a, i) => u.slice(i + 1).map((q) => Math.hypot(a[0] - q[0], a[1] - q[1]))))));
   }
-  writeFileSync(join(B, 'crowd_cast.json'), JSON.stringify({ sheets: sheetsL, crowd: out }, null, 0).replace(/},{/g, '},\n{'), 'utf8');
-  const gaps = Object.values(uses).filter((u) => u.length > 1).map((u) => Math.min(...u.flatMap((a, i) => u.slice(i + 1).map((q) => Math.hypot(a[0] - q[0], a[1] - q[1])))));
-  console.log(`엑스트라 배정: 군중 ${out.length}명, 시트 ${sheetsL.length}장, 같은 시트 최소 간격 ${gaps.length ? Math.min(...gaps).toFixed(1) : '-'}m`);
+  const doc = { sheets: main?.sheetsL ?? [], crowd: crowdAll, ...(Object.keys(sheetsByLoc).length ? { sheetsByLoc } : {}) };
+  writeFileSync(join(B, 'crowd_cast.json'), JSON.stringify(doc, null, 0).replace(/},{/g, '},\n{'), 'utf8');
+  console.log(`엑스트라 배정: 군중 ${crowdAll.length}명, 시트 ${extras.length}장, 같은 시트 최소 간격 ${gaps.length ? Math.min(...gaps).toFixed(1) : '-'}m`);
 }
 
 const STEPS = { tools: async () => console.log(`FormFrame 준비됨: ${T.formframe}`), assets, check, plan, shots, cams, sheets, cast };
