@@ -56,6 +56,8 @@ description: 씬 데이터셋(콘티 docx 3종·캐릭터·배경·프랍)으로
 
 ## 1단계: 콘티 합본
 
+**콘티 docx가 없고 시나리오만 있으면** 합본 대신 Claude가 콘티를 쓴다: 씬 나누기·작품 원칙(렌즈·DOF를 대본에 맞게)과 씬마다 컷 표. 규칙과 형식은 `<스킬>/references/conti-writing.md`. 그런 씬(`scene.json`의 `contiSource: "claude"`)에서는 `conti.mjs`를 돌리지 않는다.
+
 1. `node <스킬>/scripts/conti.mjs <데이터셋> <작업>` 실행. (0단계에서 이미 했으면 건너뛴다.)
    - `conti.json`: 콘티 원문을 구조화한 것. 매번 다시 만들어지며 고치지 않는다.
    - `cuts.json`: 작업용 컷 표. 처음에만 만들어지고, 이미 있으면 덮어쓰지 않고 콘티와 달라진 점만 알려 준다.
