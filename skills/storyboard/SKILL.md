@@ -124,7 +124,9 @@ description: 씬 데이터셋(콘티 docx 3종·캐릭터·배경·프랍)으로
 
 원본은 `draft/source/env.mjs` 하나(길면 `source/` 안에서 나눠 import)다. 형식은 `<스킬>/scripts/location.mjs` 머리말에 있다: `buildEnv`, `ZONES`, `PLAN`, 선택 `ALPHA`·`VIEWS`·`FLOORPLAN`. 좌표는 블록아웃과 같다.
 
-실행: `node <스킬>/scripts/location.mjs . <build|plan|preview|all>` (작업 폴더가 `draft/`)
+실행: `node <스킬>/scripts/location.mjs . <build|plan|preview|all|start|spec>` (작업 폴더가 `draft/`)
+
+**처음 만드는 장소**(`source/`가 비어 있음)는 `start`로 예시 원본(`templates/location_env.mjs`: 실내 바 하나, 벽·창·문 구멍, 반복 배치, 조명·look)을 받아 시작하고, forma 문법은 `spec`으로 본다. 자료는 앱이 알려 주는 **자료 폴더**(장소에 등록된 데이터셋·배경 폴더)와 이 장소를 쓰는 씬의 데이터셋에 있다.
 
 1. **자료를 본다**: 평면도·동선표, 배경 원화(구역 폴더별), 작업자 메모. 고치기라면 직전 판의 렌더와 요청 첨부(찍은 지점·카메라).
 2. **배치를 잡는다.**

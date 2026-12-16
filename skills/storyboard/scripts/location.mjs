@@ -9,6 +9,8 @@
 //   plan      위에서 본 렌더를 평면도와 나란히                  → plan.png, preview/plan_sheet.jpg
 //   preview   위에서 본 것 · 동서남북 · VIEWS 시점 렌더 + 원화 대조 → preview/*.png, preview/sheet.jpg, thumbnail.png
 //   all       build → plan → preview
+//   start     source/env.mjs가 없을 때 예시(<스킬>/templates/location_env.mjs)를 복사해 시작 (새 장소)
+//   spec      forma 문법 설명(기본 + 주제별)을 출력
 //
 // source/env.mjs가 내보내는 것 (좌표는 블록아웃과 같다: x=동, y=북, z=위, m. 방위 0=북·90=동)
 //   buildEnv({add, f, toGl, MAT}) → { look }   공간 모델(add로 forma 줄 추가). look은 FormFrame 조명·배경·재질 설정
@@ -33,9 +35,24 @@ import { idify } from './blockout/lib/crowd.mjs';
 import { vfov, W, HPX, FPS } from './blockout/lib/camera.mjs';
 
 const [dirArg, step = 'all'] = process.argv.slice(2);
-if (!dirArg) { console.error('사용법: node location.mjs <판 폴더> <build|plan|preview|all>'); process.exit(2); }
+if (!dirArg) { console.error('사용법: node location.mjs <판 폴더> <build|plan|preview|all|start|spec>'); process.exit(2); }
 const dir = resolve(dirArg);
 const srcPath = join(dir, 'source', 'env.mjs');
+if (step === 'spec') {
+  const { forma } = await ensureTools();
+  const run = (args) => execFileSync(forma, ['spec', ...args], { encoding: 'utf8' });
+  console.log(run([]));
+  for (const t of ['scene', 'curves', 'deform', 'uv', 'remesh']) console.log(`\n── ${t}\n${run(['--topic', t])}`);
+  console.log('\n── 이 스킬에서: 이름 = 식 | 변환 | mat(...) 한 줄을 buildEnv의 add()로 넣는다. _로 시작하는 이름은 임시(세트에 안 들어감). 예시: templates/location_env.mjs');
+  process.exit(0);
+}
+if (step === 'start') {
+  if (existsSync(srcPath)) { console.log(`이미 원본이 있습니다: ${srcPath}`); process.exit(0); }
+  mkdirSync(join(dir, 'source'), { recursive: true });
+  copyFileSync(new URL('../templates/location_env.mjs', import.meta.url), srcPath);
+  console.log(`예시를 복사했습니다: ${srcPath} — 자료를 보고 고친 뒤 all을 돌리세요`);
+  process.exit(0);
+}
 if (!existsSync(srcPath)) { console.error(`장소 원본이 없습니다: ${srcPath}`); process.exit(1); }
 const L = await import(pathToFileURL(srcPath).href + `?t=${Date.now()}`);
 if (typeof L.buildEnv !== 'function') { console.error('source/env.mjs에 buildEnv가 없습니다'); process.exit(1); }
