@@ -1,4 +1,4 @@
-// 자료 목록: 데이터셋의 캐릭터·배경·프랍을 정리하고, 한눈에 보는 시트를 만든다.
+// 자료 목록: 데이터셋(하위 폴더까지 전부)의 콘티·캐릭터·배경·프랍을 정리하고, 한눈에 보는 시트를 만든다.
 //
 //   node assets.mjs <데이터셋 폴더> <작업 폴더>
 //
@@ -32,39 +32,49 @@ function parseName(f, prefixes) {
   return v ? { name: v[1].trim(), variant: v[2].trim() } : { name: s.trim() };
 }
 
-// 데이터셋 최상위 폴더 찾기 (이름이 조금 달라도)
-const top = ls(root).filter(f => isDir(join(root, f)));
-const pick = re => top.find(f => re.test(f));
-const dirs = {
-  conti: pick(/^콘티|conti/i), chars: pick(/^캐릭터|character/i),
-  bg: pick(/^배경|background|^bg$/i), props: pick(/^프랍|prop/i),
-};
+// 데이터셋 전체(하위 폴더까지)를 뒤져 분류한다. 경로 중 가장 위에 있는 분류 폴더 이름(콘티·캐릭터·배경·프랍)이 그 파일의 분류다.
+//   예: 캐릭터/주연/김지수.png, S#01/프랍/액자.png, 자료/배경/병실/a.png. 분류 폴더 아래 첫 폴더가 그룹(인물 역할·배경 구역)이다.
+const KINDS = [
+  ['conti', /^콘티|conti/i], ['chars', /^캐릭터|character|^인물/i],
+  ['bg', /^배경|background|^bg$/i], ['props', /^프랍|^소품|prop/i],
+];
+const SKIP_DIR = /^(\.|__MACOSX$|node_modules$)/;
+function walk(dir, segs = [], out = []) {
+  for (const f of ls(dir)) {
+    const p = join(dir, f);
+    if (isDir(p)) { if (!SKIP_DIR.test(f)) walk(p, [...segs, f], out); }
+    else out.push({ segs, name: f, path: p });
+  }
+  return out;
+}
+const files = walk(root).map(x => {
+  const i = x.segs.findIndex(s => KINDS.some(([, re]) => re.test(s)));
+  const kind = i < 0 ? null : KINDS.find(([, re]) => re.test(x.segs[i]))[0];
+  return { ...x, kind, folder: i < 0 ? null : x.segs.slice(0, i + 1).join('/'), rest: i < 0 ? x.segs : x.segs.slice(i + 1) };
+});
+// 분류별로 찾은 폴더들 (자료 목록에 남기고, 없는 분류는 확인 필요로)
+const found = k => [...new Set(files.filter(x => x.kind === k).map(x => x.folder))];
+const dirs = Object.fromEntries(KINDS.map(([k]) => [k, found(k).join(', ') || undefined]));
 for (const [k, label] of [['conti', '콘티'], ['chars', '캐릭터'], ['bg', '배경'], ['props', '프랍']])
   if (!dirs[k]) warn.push(`${label} 폴더가 없음`);
 
 // ── 인물 ────────────────────────────────────────────────
 const characters = [];
-if (dirs.chars) {
-  const cdir = join(root, dirs.chars);
-  const groups = ls(cdir).filter(f => isDir(join(cdir, f)));
-  const loose = ls(cdir).filter(f => IMG.test(f));
-  for (const g of [...groups, ...(loose.length ? [''] : [])]) {
-    const gdir = join(cdir, g);
-    const files = g ? ls(gdir).filter(f => IMG.test(f)) : loose;
-    const extra = /엑스트라|extra/i.test(g);
-    const role = extra ? 'extra' : /주연|main|lead/i.test(g) ? 'main' : /조연|support/i.test(g) ? 'support' : (g || 'etc');
-    const prefix = extra ? (/여|female|^w/i.test(g) ? 'W' : /남|male|^m/i.test(g) ? 'M' : 'E') : null;
-    for (const f of files) {
-      const n = parseName(f, ['캐릭터', 'character', 'char']);
-      const c = { role, group: g || null, name: n.name, file: rel(join(gdir, f)) };
-      if (n.variant) c.variant = n.variant;
-      if (extra) {
-        const num = (n.name.match(/(\d+)\s*$/) || [])[1];
-        if (num) c.id = `${prefix}${+num}`; else warn.push(`엑스트라 번호를 읽지 못함: ${f}`);
-      }
-      characters.push(c);
-    }
+for (const x of files.filter(x => x.kind === 'chars' && IMG.test(x.name))) {
+  const g = x.rest[0] ?? '';
+  const extra = /엑스트라|extra/i.test(g);
+  const role = extra ? 'extra' : /주연|main|lead/i.test(g) ? 'main' : /조연|support/i.test(g) ? 'support' : (g || 'etc');
+  const prefix = extra ? (/여|female|^w/i.test(g) ? 'W' : /남|male|^m/i.test(g) ? 'M' : 'E') : null;
+  const n = parseName(x.name, ['캐릭터', 'character', 'char']);
+  const c = { role, group: g || null, name: n.name, file: rel(x.path) };
+  if (n.variant) c.variant = n.variant;
+  if (extra) {
+    const num = (n.name.match(/(\d+)\s*$/) || [])[1];
+    if (num) c.id = `${prefix}${+num}`; else warn.push(`엑스트라 번호를 읽지 못함: ${x.name}`);
   }
+  characters.push(c);
+}
+{
   const seen = new Map();
   for (const c of characters) {
     const k = c.id || `${c.name}|${c.variant || ''}`;
@@ -73,35 +83,29 @@ if (dirs.chars) {
 }
 
 // ── 배경 ────────────────────────────────────────────────
+// 구역 폴더 안의 그림은 그 구역, 배경 폴더 바로 아래 그림은 배경 폴더 이름을 구역으로. 평면도·동선표는 어디에 있든 이름으로 찾는다.
 const backgrounds = { areas: {}, plan: [], blocking: [], other: [] };
-if (dirs.bg) {
-  const bdir = join(root, dirs.bg);
-  for (const f of ls(bdir)) {
-    const p = join(bdir, f);
-    if (isDir(p)) {
-      const imgs = ls(p).filter(x => IMG.test(x)).map(x => rel(join(p, x)));
-      if (imgs.length) backgrounds.areas[f] = imgs;
-    } else if (IMG.test(f)) {
-      if (/평면|floor ?plan|layout|^plan/i.test(f)) backgrounds.plan.push(rel(p));
-      else if (/동선|blocking/i.test(f)) backgrounds.blocking.push(rel(p));
-      else backgrounds.other.push(rel(p));
-    }
-  }
-  if (!backgrounds.plan.length) warn.push('평면도가 없음 — 블록아웃 공간을 잡을 수 없음');
-  if (!backgrounds.blocking.length) warn.push('동선표가 없음 — 인물 이동은 콘티만 보고 잡게 됨');
+const isPlan = f => /평면|floor ?plan|layout|^plan/i.test(f);
+const isBlocking = f => /동선|blocking/i.test(f);
+for (const x of files.filter(x => IMG.test(x.name) && (x.kind === 'bg' || ((x.kind === null) && (isPlan(x.name) || isBlocking(x.name)))))) {
+  const r = rel(x.path);
+  if (isPlan(x.name)) backgrounds.plan.push(r);
+  else if (isBlocking(x.name)) backgrounds.blocking.push(r);
+  // 구역 폴더 없이 배경 폴더에 바로 둔 그림은 그 배경 폴더 이름을 구역으로 (한 장소뿐인 씬 폴더)
+  else (backgrounds.areas[x.rest.length ? x.rest.join('/') : x.folder.split('/').pop()] ??= []).push(r);
 }
+if (!backgrounds.plan.length) warn.push('평면도가 없음 — 블록아웃 공간을 잡을 수 없음');
+if (!backgrounds.blocking.length) warn.push('동선표가 없음 — 인물 이동은 콘티만 보고 잡게 됨');
 
 // ── 프랍 ────────────────────────────────────────────────
-const props = [];
-if (dirs.props) {
-  const pdir = join(root, dirs.props);
-  for (const f of ls(pdir).filter(x => IMG.test(x))) props.push({ name: parseName(f, ['프랍', 'prop']).name, file: rel(join(pdir, f)) });
-}
+const props = files.filter(x => x.kind === 'props' && IMG.test(x.name)).map(x => ({ name: parseName(x.name, ['프랍', 'prop', '소품']).name, file: rel(x.path) }));
 
-// 그 밖의 최상위 폴더(대본 등)
-const other = top.filter(f => !Object.values(dirs).includes(f)).map(f => ({ folder: f, files: ls(join(root, f)).length }));
+// ── 콘티 문서 · 분류되지 않은 것 ─────────────────────────
+const conti = files.filter(x => x.kind === 'conti' && !/^~\$/.test(x.name)).map(x => rel(x.path));
+const loose = files.filter(x => x.kind === null && !(IMG.test(x.name) && (isPlan(x.name) || isBlocking(x.name))));
+const other = [...new Map(loose.map(x => [x.segs.join('/') || '.', 0])).keys()].map(folder => ({ folder, files: loose.filter(x => (x.segs.join('/') || '.') === folder).length }));
 
-const assets = { dataset: root, folders: dirs, characters, backgrounds, props, other };
+const assets = { dataset: root, folders: dirs, characters, backgrounds, props, conti, other };
 mkdirSync(work, { recursive: true });
 writeFileSync(join(work, 'assets.json'), JSON.stringify(assets, null, 1), 'utf8');
 
