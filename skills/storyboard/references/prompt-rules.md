@@ -89,6 +89,27 @@ Codex 기본 `image_gen` 도구는 `referenced_image_paths`가 **최대 5장**�
 
 ---
 
+## 4-1. 화풍 문장 · 그림체 · 디테일 예산 (연필 스케치 콘티)
+
+S38 실험(①~⑤, 채택본 03-A 5-2)에서 확정한 콘티 화풍이다. 기준서의 확정 화풍이 연필 스케치 콘티면 이 절을 그대로 따른다. "흑연 연필 스케치, 3단계 회색 톤"처럼 이름만 쓰면 모델은 **사실적인 연필 일러스트**(촘촘한 재질·사실적 얼굴)로 해석한다(TFM S01 01-A·01-B, 2026-12-16).
+
+- **21:9는 영어로 처음과 끝에 요청한다**: 첫 줄 `Produce a single 21:9 widescreen storyboard frame — request the 21:9 size (1680x720) in the image tool call itself, edge-to-edge, no letterbox.`, 마지막 줄 `Output size: exact 21:9 widescreen (1680x720).` 한국어 본문 속 "21:9"만으로는 2:1로 나올 때가 있다(TFM 01-A v002). 앱 서버는 Codex에 보낼 때 이 두 줄을 자동으로 붙인다.
+- **화풍 문장은 영어 원문 그대로** 프롬프트 맨 끝에 붙인다(번역·요약 금지). 장면 분위기는 뒤에 한 줄로 덧붙인다.
+  ```
+  Style: hand-drawn animation storyboard panel (그림콘티) — rough graphite pencil sketch on white paper, loose confident construction lines, clean readable silhouettes, light gray pencil tone for shading and depth, NO color at all, no captions, no panel numbers, no watermark.
+  ```
+  원근에 따라 `Atmospheric perspective: foreground … darker/softer out-of-focus lines, background lighter and crisp.`를 덧붙인다.
+- **인물은 시트의 그림체 그대로**: 시트가 2D 애니메이션 그림이면 `"Draw <이름> in the same 2D animation character design as the sheet (face shape, eyes, hair mass, proportions) — not realistic, no photographic skin or wrinkle rendering."` 외형 한 줄은 정체성 구분용(머리·안경·옷 색면)만, 주름·피부·질감 같은 사실 묘사는 쓰지 않는다. 시트는 "생김새만"이 아니라 **배역(캐스팅) 기준**으로 건다.
+- **손·팔 개수를 영어로 못 박는다**: 블록아웃 마네킹에는 손이 없어 손 자리는 글로만 전해진다. 두 손이 한 물건을 잡는 인서트·클로즈업에서 손이 셋으로 그려졌다(TFM S01 02-B v002). 손이 보이는 숏에는 `"<이름> has exactly two arms and two hands; each visible hand connects through its own sleeve to <이름>'s body on screen-<left/right>. If a hand would be hard to show, hide it behind the object instead of adding another."`를 넣는다. 팔이 물건을 가로질러 반대편에서 뻗어 오는 식의 꼬인 설명은 쓰지 않고, 먼 손은 "물건 뒤로 일부 가려짐"으로 적는다.
+- **얼굴이 안 나오는 인물은 영어로 못 박는다**: 블록아웃에서 얼굴이 화면 밖이거나 흐린 덩어리면 `"<이름> is out of focus: only <his/her> upper body (chest, shoulders, hands) is visible, the face is cropped out above the top edge of the frame — do not draw the face."`를 넣는다. 시트를 붙이면 모델이 시트의 얼굴(웃는 표정 포함)을 그리려 하므로, 이 인물의 시트는 붙이지 않거나 "옷 색면만" 쓴다고 적는다(TFM S01 06-A v001: 얼굴이 선명하게 웃는 얼굴로 나옴).
+- **디테일 예산**: 스케치 콘티는 읽히는 형태가 먼저다.
+  - 가구·벽·창은 자리와 큰 형태(실루엣)만 적는다. 재질·무늬·작은 소품(콘센트·체크무늬·티슈 상자·글씨)은 적지 않는다. 이야기에 필요한 소품만 이름을 적는다.
+  - 배경 원화는 `"layout and large shapes only — do not copy its rendering, textures or small objects"`로 건다(재질을 따르라고 하지 않는다).
+  - 넓은 숏은 `"Simplify distant faces and set details cleanly like a real film storyboard — never zoom in to show fine details."`
+- 구도·샷 크기 수치 잠금(3절), 3D 시선, 마네킹 약속 기호, 5슬롯 예산은 그대로 지킨다. 디테일을 줄이는 것은 **묘사**이지 **위치·크기 수치**가 아니다.
+
+---
+
 ## 5. 검수 · 회귀 시험 · 안전한 중단
 
 - **블록아웃과 좌우 대조**: 머리·전신 크기, 시선, 자세, 배경 구역, 감정을 블록아웃과 나란히 확인.

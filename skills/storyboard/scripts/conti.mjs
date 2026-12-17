@@ -1,4 +1,4 @@
-// 콘티 합본: 데이터셋의 콘티 docx(카메라·DOF·연기)를 숏 단위로 합친다.
+// 콘티 합본: 데이터셋의 콘티 docx 또는 md(카메라·DOF·연기)를 숏 단위로 합친다. md는 같은 머리글의 마크다운 표.
 //
 //   node conti.mjs <데이터셋 폴더 | 콘티 폴더> <작업 폴더>
 //
@@ -12,6 +12,7 @@
 import { readdirSync, existsSync, mkdirSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { readDocx } from './lib/docx.mjs';
+import { readMd } from './lib/md.mjs';
 
 const [srcArg, workArg] = process.argv.slice(2);
 if (!srcArg || !workArg) {
@@ -19,8 +20,9 @@ if (!srcArg || !workArg) {
   process.exit(2);
 }
 const contiDir = existsSync(join(srcArg, '콘티')) ? join(srcArg, '콘티') : srcArg;
-const files = readdirSync(contiDir).filter(f => /\.docx$/i.test(f) && !f.startsWith('~$')).map(f => join(contiDir, f));
-if (!files.length) { console.error(`콘티 docx가 없습니다: ${contiDir}`); process.exit(1); }
+// 콘티 문서: docx와 md. 숏 표(SHOT 머리글)가 없는 문서(시나리오 등)는 종류를 못 정해 숏에 섞이지 않는다
+const files = readdirSync(contiDir).filter(f => /\.(docx|md)$/i.test(f) && !f.startsWith('~$')).map(f => join(contiDir, f));
+if (!files.length) { console.error(`콘티 docx·md가 없습니다: ${contiDir}`); process.exit(1); }
 
 const KINDS = { camera: '카메라', dof: 'DOF', perf: '연기' };
 const norm = s => s.replace(/\s+/g, ' ').trim();
@@ -58,7 +60,7 @@ const presets = {}, lenses = [], principles = {}, subtotals = [];
 let sceneTitle = '';
 
 for (const file of files) {
-  const blocks = readDocx(file);
+  const blocks = /\.md$/i.test(file) ? readMd(file) : readDocx(file);
   const src = { file: basename(file), kind: null, title: '' };
   let part = null, before = [];                // 첫 파트 전 문단 = 문서의 원칙·설명
   for (let bi = 0; bi < blocks.length; bi++) {
@@ -136,6 +138,16 @@ for (const p of principles.dof || []) {
       if (presets[key]) presets[key].note = norm(m[3]);
     }
   }
+}
+
+// 파트 제목("CUT 4–8 | 등장과 위축")이 없는 콘티(마크다운 등): 씬 전체를 파트 하나로 묶는다
+if (!parts.length && shots.size) {
+  const nums = [...shots.keys()].map(c => parseInt(c, 10)).filter(Number.isFinite);
+  const range = nums.length ? (Math.min(...nums) === Math.max(...nums) ? `${Math.min(...nums)}` : `${Math.min(...nums)}–${Math.max(...nums)}`) : '1';
+  const title = norm((sceneTitle.split('|')[1] ?? sceneTitle).trim()) || '전체';
+  parts.push({ range, title, notes: {} });
+  for (const s of shots.values()) s.part ??= range;
+  for (const st of subtotals) st.part ??= range;
 }
 
 // 시간 계산 (카메라 콘티의 초)
