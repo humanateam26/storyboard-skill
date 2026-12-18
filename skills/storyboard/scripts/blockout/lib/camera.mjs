@@ -24,7 +24,8 @@ export const len = (a) => Math.hypot(...a);
 export const norm = (a) => mul(a, 1 / len(a));
 export const vfov = (mm) => (2 * Math.atan(SENSOR_H / 2 / mm) * 180) / Math.PI;
 
-export function makeCamera({ CAST, STATES, SIZE_H: sizeOverride = {} }) {
+// eyeOf(id, c, state, cast) / handOf(id, side, c, state, cast): 관절 마네킹의 눈·손(평면 좌표). 없으면 예전 마네킹 눈높이
+export function makeCamera({ CAST, STATES, SIZE_H: sizeOverride = {}, eyeOf = null, handOf = null }) {
   const SIZES = { ...SIZE_H, ...sizeOverride };
   // face: 이 샷에서만 바라보는 방위, at: 이 샷에서만 옮긴 위치([x,y]) 또는 덮어쓸 값({pos, pose, a, z})
   function castOf(state, face, at) {
@@ -33,19 +34,25 @@ export function makeCamera({ CAST, STATES, SIZE_H: sizeOverride = {} }) {
     return out;
   }
   // 인물에 붙은 소품(on): 그 인물 앞 fwd m, 발에서 h m 높이, 몸 방향으로 돌림
-  function heldPos(p, cast) {
+  // 손에 쥔 소품(on + hand:'l'|'r', state를 알 때): 소품 원점 = 그 손의 손바닥 가운데
+  function heldPos(p, cast, state) {
     if (!p.on) return { pos: p.pos, z: p.z, rot: p.rot };
     const c = cast[p.on], u = dirAz(c.a);
+    if (p.hand && handOf && state) {
+      const h = handOf(p.on, p.hand, c, state, cast);
+      return { pos: [h[0], h[1]], z: h[2] + (p.h ?? 0), rot: [0, -c.a, 0] };
+    }
     return { pos: [c.pos[0] + u[0] * p.fwd, c.pos[1] + u[1] * p.fwd], z: c.z + p.h, rot: [0, -c.a, 0] };
   }
   function point(ref, state, cast) {
     if (Array.isArray(ref)) return ref;
     if (typeof ref === 'string' && ref.startsWith('prop:')) {
-      const p = heldPos(STATES[state].props[ref.slice(5)], cast);
+      const p = heldPos(STATES[state].props[ref.slice(5)], cast, state);
       return [...p.pos, p.z];
     }
     const c = cast[ref];
     if (!c) throw new Error(`${state}: 배치에 없는 인물 ${ref}`);
+    if (eyeOf) return eyeOf(ref, c, state, cast);   // 숙이면 눈도 내려가고 앞으로 나온다
     return [c.pos[0], c.pos[1], c.z + eyeZ(CAST[ref], c.pose)];
   }
 

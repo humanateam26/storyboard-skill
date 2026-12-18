@@ -12,11 +12,16 @@
 //   cams      렌더 없이 숏마다 카메라·인물 배치 계산 → --out <파일> (앱의 3D 뷰·"다시 렌더 필요" 판단용)
 //   sheets    파트별 콘택트 시트                   → blockout/out/sheet_<파트>.jpg
 //   cast      군중 한 명마다 엑스트라 시트 고정 배정 → blockout/crowd_cast.json
+//   poses     관절 마네킹 설명서(관절·부호·범위, 자세 모음, 몸 기준점)를 출력. --sheet면 씬 인물마다 자세 모음 렌더 → blockout/out/poses_<인물>.png
 //   all       assets → check → plan → shots → sheets → cast
 //
 // 씬 파일(blockout/scene.mjs)이 내보내는 것
 //   CAST     { id: {label, kind:'M'|'F', H, build, color:[r,g,b]} }   주요 인물 체형·범례 색
-//   STATES   { 상태: { loc?, cast: { id: {pos:[x,y], z, pose:'stand'|'sit', a} }, props: { pid: {pos,z,rot} | {on, fwd, h} } } }
+//   STATES   { 상태: { loc?, cast: { id: {pos:[x,y], z, pose:'stand'|'sit', a, act?} }, props: { pid: {pos,z,rot} | {on, fwd, h} | {on, hand:'l'|'r'} } } }
+//            act: 관절 마네킹 자세(references/figure.md). 'bow' 같은 자세 이름 또는 {is, j:{관절 각도}, reach:{hand_l|hand_r|foot_l|foot_r: 목표}, look, seat}
+//                 목표: 내 몸 기준점('knee_l'), 인물 기준 [x,y,z], {prop:'bike', at:[x,y,z]}(소품 기준), {person:'YF', at:'chest'}, {world:[x,y,z]}
+//                 look: 인물 id | 'prop:<id>' | [x,y,z](평면 좌표). 숏 하나만 바꾸려면 SHOTS의 at: { id: { act: ... } }
+//            소품 {on, hand:'r'}: 그 인물의 오른손에 쥔다(손바닥 가운데가 소품 원점)
 //            loc: 이 상태의 장소 코드(한 씬에 장소가 여럿일 때, 예 'LOC-03'). 없거나 기본 장소면 blockout/assets/env.glb,
 //                 다른 장소면 blockout/assets/loc/<코드>/env.glb(앱이 장소 판에서 복사). 좌표는 그 장소의 좌표
 //   SHOTS    { '03-B': { st, st2?, s, az|rel, H, dz, sx, sy, mv, fc, fc2, face, at, carry, props, pos, tgt, pov, aim } }
@@ -26,6 +31,8 @@
 //   buildEnv({add, f, toGl, MAT})  → { look, late? }   공간 모델(add로 forma 줄 추가). 선택:
 //            씬에 장소 판이 연결돼 있으면(scene.json locations/location) 쓰지 않는다 — 공간은 장소 판의 env.glb를 그대로 쓴다
 //   선택: SPACE{SEAT_H}, buildProps(forma, MAT), PROP_MODEL(pid), ALPHA, SIZE_H, DOF_N, VIEWS, PLAN{center, height}
+//         FIGURE: 'box'면 예전 상자 마네킹(관절 없음, 서기·앉기만). 없으면 관절 마네킹
+//         CAST 항목에 age(나이, 아이 비율), body{heads, legs, shoulders, hips, chest, belly, arms}, habit(모든 자세에 더할 관절 각도)
 //         소품 라이브러리에서 연결한 소품(scene.json props { 소품 id: {id, version} })은 prop_<소품 id>.glb를 그대로 쓴다
 //         (buildProps가 같은 이름을 만들어도 덮어쓰지 않고, PROP_MODEL보다 먼저)
 //         PLAN이 없으면 장소 판의 env_plan.json(location.mjs build가 씀)을 쓴다
@@ -38,6 +45,7 @@ import { pathToFileURL } from 'node:url';
 import { ensureTools } from './lib/tools.mjs';
 import { f, MAT, toGl, formaRunner } from './lib/forma.mjs';
 import { person, eyeZ } from './lib/mannequin.mjs';
+import { JOINTS, PRESETS, LANDMARKS, HANDS, resolveAct, solve, figureForma, figureName } from './lib/figure.mjs';
 import { buildCrowd, idify } from './lib/crowd.mjs';
 import { makeCamera, aperture, presetN, vfov, W, HPX, FPS } from './lib/camera.mjs';
 
@@ -74,7 +82,92 @@ const hasCrowd = (loc) => (loc ? Boolean(S.CROWDS?.[loc]) : Boolean(S.CROWD) || 
 const LIB_PROPS = SCN.props && typeof SCN.props === 'object' ? SCN.props : {};
 const crowdJson = (loc) => join(OUT, loc ? `crowd_${loc}.json` : 'crowd.json');
 
-const T = step === 'cams' ? {} : await ensureTools();   // cams는 렌더하지 않음
+const T = step === 'cams' || step === 'poses' && !opt('--sheet') ? {} : await ensureTools();   // cams·poses는 렌더하지 않음
+
+// ── 인물 모델(관절 마네킹) ───────────────────────────────
+// 평면 좌표 ↔ 인물 기준(x=자기 오른쪽, y=앞, z=위). 인물 원점 = pos, z, 방위 a
+const BOX = S.FIGURE === 'box';
+const toLocal = (c, w) => { const r = (c.a * Math.PI) / 180, dx = w[0] - c.pos[0], dy = w[1] - c.pos[1]; return [dx * Math.cos(r) - dy * Math.sin(r), dx * Math.sin(r) + dy * Math.cos(r), (w[2] ?? 0) - (c.z ?? 0)]; };
+const toWorld = (c, l) => { const r = (c.a * Math.PI) / 180; return [c.pos[0] + l[0] * Math.cos(r) + l[1] * Math.sin(r), c.pos[1] - l[0] * Math.sin(r) + l[1] * Math.cos(r), (c.z ?? 0) + l[2]]; };
+const FIG = new Map();   // 같은 입력이면 한 번만 푼다
+const solving = new Set();
+let CAM = null;          // makeCamera(소품 위치 계산)
+/** 인물 하나의 자세를 푼다 → { name, text, s(풀린 자세), A } */
+function figureOf(id, c, state, cast) {
+  const key = JSON.stringify([id, state, c, Object.fromEntries(Object.entries(cast).map(([k, v]) => [k, [v.pos, v.z, v.a, v.pose, v.act]]))]);
+  if (FIG.has(key)) return FIG.get(key);
+  const who = `${S.CAST[id]?.label ?? id}(${state})`;
+  if (solving.has(id)) throw new Error(`${who}: 자세 목표가 서로를 가리킴(${[...solving].join('→')}→${id})`);
+  solving.add(id);
+  try {
+    const A = resolveAct(S.CAST[id], c);
+    const act = typeof c.act === 'object' && c.act ? c.act : {};
+    // 세상을 가리키는 목표·시선을 인물 기준 좌표로
+    const dir = (v) => (v?.world ? toLocal({ pos: [0, 0], z: 0, a: c.a }, v.world) : v);   // 평면 방향 → 인물 기준
+    const world = (t) => {
+      const q = place(t);
+      if (!q || Array.isArray(t) || typeof t !== 'object') return q;
+      // 손바닥·손끝·팔꿈치 방향과 off(인물 기준)는 목표와 함께 넘긴다
+      return { at: Array.isArray(q) ? q : q.at, off: t.off, palm: dir(t.palm), fingers: dir(t.fingers), elbow: dir(t.elbow) };
+    };
+    const place = (t) => {
+      if (t && typeof t === 'object' && !Array.isArray(t)) {
+        if (t.world) return toLocal(c, t.world);
+        if (t.prop) {
+          const p0 = S.STATES[state]?.props?.[t.prop] ?? S.STATES[baseState(state)]?.props?.[t.prop];
+          if (!p0) { warn.push(`${who}: 목표 소품 ${t.prop}가 이 상태에 없음`); return null; }
+          const hp = CAM.heldPos(p0, cast, state);
+          const az = -((hp.rot ?? [0, -90, 0])[1]);
+          return toLocal(c, toWorld({ pos: hp.pos, z: hp.z, a: az }, t.at ?? [0, 0, 0]));
+        }
+        if (t.person) {
+          const o = cast[t.person];
+          if (!o) { warn.push(`${who}: 목표 인물 ${t.person}가 이 상태에 없음`); return null; }
+          const f2 = figureOf(t.person, o, state, cast);
+          const at = t.at ?? 'chest';
+          const lp = typeof at === 'string' ? f2.landmark(at) : at;
+          return toLocal(c, toWorld(o, lp));
+        }
+      }
+      return t;
+    };
+    const targets = {};
+    for (const [k, t] of Object.entries(A.reach)) { const v = world(t); if (v) targets[k] = v; }
+    let look = null;
+    if (A.look) {
+      const L0 = A.look;
+      const wp = Array.isArray(L0) ? L0 : typeof L0 === 'string' && L0.startsWith('prop:') ? (() => { const p0 = S.STATES[state]?.props?.[L0.slice(5)]; if (!p0) return null; const hp = CAM.heldPos(p0, cast, state); return [...hp.pos, hp.z]; })()
+        : cast[L0] ? toWorld(cast[L0], figureOf(L0, cast[L0], state, cast).s.eye) : null;
+      if (!wp) warn.push(`${who}: 시선 대상 ${L0}를 찾지 못함`); else look = toLocal(c, wp);
+    }
+    const seatH = act.seat ?? SEAT_H;
+    const s = solve(S.CAST[id], A, { who, seatH, targets, look });
+    for (const w of s.warn) warn.push(w);
+    const text = `units("m")\n${figureForma(id, s, S.CAST[id].color)}\n`;
+    const out = { name: figureName(id, A, text), text, s, A, landmark: (n) => s.landmark(n) };
+    FIG.set(key, out);
+    return out;
+  } finally { solving.delete(id); }
+}
+/** 이 인물이 이 상태에서 쓸 모델 이름 */
+const charModel = (id, c, state, cast) => (BOX ? `char_${id}_${c.pose}` : figureOf(id, c, state, cast).name);
+/** 모든 상태·숏에서 쓰는 인물 자세(assets가 만든다) */
+function allFigures() {
+  const cam = mkCam();
+  const seen = new Map();
+  const visit = (st, face, at) => { const cast = cam.castOf(st, face, at); for (const [id, c] of Object.entries(cast)) { const f2 = figureOf(id, c, st, cast); seen.set(f2.name, f2); } };
+  for (const st of Object.keys(S.STATES)) visit(st);
+  for (const o of Object.values(S.SHOTS ?? {})) for (const st of [o.st, o.st2]) if (st && S.STATES[st]) visit(st, o.face, o.at);
+  return [...seen.values()];
+}
+const mkCam = () => (CAM = makeCamera(camOpts()));
+/** makeCamera에 넘길 것: 눈 위치·손 위치를 관절 마네킹에서 */
+function camOpts() {
+  if (BOX) return S;
+  return { ...S,
+    eyeOf: (id, c, state, cast) => toWorld(c, figureOf(id, c, state, cast).s.eye),
+    handOf: (id, side, c, state, cast) => toWorld(c, figureOf(id, c, state, cast).s.arms[side].grip) };
+}
 
 // ── 컷 표 + 씬 배치 → 샷 행 [id, size, mm, move, sec, dof, focus, state, o] ──
 function shotRows() {
@@ -109,8 +202,16 @@ function shotRows() {
 function assets() {
   mkdirSync(ASSETS, { recursive: true }); mkdirSync(OUT, { recursive: true });
   const forma = formaRunner(T.forma, ASSETS, S.ALPHA ?? { glass: 0.16 });
-  for (const [id, c] of Object.entries(S.CAST)) for (const pose of ['stand', 'sit'])
+  if (BOX) for (const [id, c] of Object.entries(S.CAST)) for (const pose of ['stand', 'sit'])
     forma(`char_${id}_${pose}`, `units("m")\n${person(id, c, pose, { name: id, c: c.color }, '', true, SEAT_H)}\n`);
+  else {
+    // 관절 마네킹: 쓰는 자세마다 하나. 지난번에 만든 자세 모델은 지운다(char_<id>_<자세>_<지문>)
+    const figs = allFigures();
+    const keep = new Set(figs.map((x) => x.name));
+    for (const fn of readdirSync(ASSETS)) { const m = /^(char_.+_[0-9a-f]{6})(_occ)?\.(forma|glb)$/.exec(fn); if (m && !keep.has(m[1])) rmSync(join(ASSETS, fn)); }
+    for (const x of figs) forma(x.name, x.text);
+    console.log(`인물 자세 ${figs.length}개`);
+  }
   // 소품 라이브러리에서 연결한 소품(scene.json props)은 앱이 복사해 두었으니 씬 파일의 buildProps가 덮어쓰지 않게 한다
   const linked = new Set(Object.keys(LIB_PROPS).map((pid) => `prop_${pid}`));
   S.buildProps?.((name, ...a) => (linked.has(name) ? console.log(`${name}.glb  (소품 라이브러리 — 그대로 씀)`) : forma(name, ...a)), MAT);
@@ -148,9 +249,10 @@ const propModel = (pid) => (LIB_PROPS[pid] ? `prop_${pid}` : (S.PROP_MODEL ?? ((
 function actorList(cam, state, cast) {
   const loc = locOf(state);
   const A = hasCrowd(loc) ? [{ label: 'crowd', model: rel(join(envDir(loc), 'crowd.glb')), offset: [0, 0, 0], rot_deg: [0, 0, 0] }] : [];
-  for (const [id, c] of Object.entries(cast)) A.push({ label: id, model: rel(join(ASSETS, `char_${id}_${c.pose}.glb`)), offset: toGl([c.pos[0], c.pos[1], c.z]), rot_deg: [0, -c.a, 0] });
+  CAM = cam;
+  for (const [id, c] of Object.entries(cast)) A.push({ label: id, model: rel(join(ASSETS, `${charModel(id, c, state, cast)}.glb`)), offset: toGl([c.pos[0], c.pos[1], c.z]), rot_deg: [0, -c.a, 0] });
   for (const [pid, p0] of Object.entries(S.STATES[state].props ?? {})) {
-    const p = cam.heldPos(p0, cast);
+    const p = cam.heldPos(p0, cast, state);
     A.push({ label: pid, model: rel(join(ASSETS, `${propModel(pid)}.glb`)), offset: toGl([p.pos[0], p.pos[1], p.z]), rot_deg: p.rot ?? [0, -90, 0] });
   }
   return A;
@@ -199,7 +301,7 @@ function planShot(sh, cam) {
 // ── shots ────────────────────────────────────────────────
 function shots() {
   const rows = shotRows();
-  const cam = makeCamera(S);
+  const cam = mkCam();
   const presets = J(join(work, 'conti.json'), {}).presets ?? {};
   const STILL = join(OUT, 'stills'), VID = join(OUT, 'video'), IDD = join(OUT, 'id');
   for (const d of [STILL, VID]) mkdirSync(d, { recursive: true });
@@ -274,7 +376,7 @@ function layoutOf(sh, cast) {
 
 function cams() {
   const rows = shotRows();
-  const cam = makeCamera(S);
+  const cam = mkCam();
   const out = [];
   for (const sh of rows) {
     if (only && !only.includes(sh[0])) continue;
@@ -330,7 +432,7 @@ function check() {
   const ambSeen = new Set();
   for (const sh of rows) {
     const [id, , , , , , , state, o, c, state2] = sh;
-    const cam = makeCamera(S);
+    const cam = mkCam();
     const cast = cam.castOf(state, o.face, o.at);
     const subj = (Array.isArray(o.s) ? o.s : [o.s, o.pov, o.fc, o.fc2]).filter((x) => typeof x === 'string' && cast[x]);
     const act = c.perf?.act ?? '';
@@ -373,7 +475,7 @@ async function plan() {
   };
   const PW = 1600, PH = 1200;
   const dir = join(OUT, 'plan'); mkdirSync(dir, { recursive: true });
-  const cam = makeCamera(S);
+  const cam = mkCam();
   const rows = existsSync(join(work, 'cuts.json')) ? shotRows() : [];
   const states = Object.keys(S.STATES).filter((k) => !k.includes('@'));
   const tiles = [];
@@ -535,7 +637,39 @@ async function cast() {
   console.log(`엑스트라 배정: 군중 ${crowdAll.length}명, 시트 ${extras.length}장, 같은 시트 최소 간격 ${gaps.length ? Math.min(...gaps).toFixed(1) : '-'}m`);
 }
 
-const STEPS = { tools: async () => console.log(`FormFrame 준비됨: ${T.formframe}`), assets, check, plan, shots, cams, sheets, cast };
+// ── poses: 관절 마네킹 설명서 ─────────────────────────────
+async function poses() {
+  const L = ['# 관절 마네킹 설명서 (blockout.mjs poses)', '', '인물 기준: x = 자기 오른쪽, y = 앞, z = 위(m). 왼쪽 관절은 _l, 오른쪽은 _r. 범위를 넘는 값은 잘리고 경고가 난다.', '', '## 관절 (각도는 도)'];
+  for (const [jn, parts] of Object.entries(JOINTS)) L.push(`- ${jn}${['shoulder', 'elbow', 'wrist', 'hip', 'knee', 'ankle'].includes(jn) ? '_l / _r' : ''}: ${Object.entries(parts).map(([k, [lo, hi, say]]) => `${k} ${lo}~${hi} (${say})`).join(' · ')}`);
+  L.push(`- hand_l / hand_r: 손 모양 ${Object.entries(HANDS).map(([k, h]) => `${k}(${h.say})`).join(' | ')}. 세밀하게: {is:'relax', curl:0~100, thumb:0~100}(네 손가락은 함께 굽는다)`, '- reach의 hand_l/r에 더할 수 있는 것: palm(손바닥이 보는 쪽)·fingers(손끝이 가리키는 쪽)·elbow(팔꿈치가 나가는 쪽) = up·down(세상) in·out·front·back·head·feet(내 몸) | [x,y,z](인물 기준) | {world:[x,y,z]}(평면 방향)', '', '## 자세 모음 (act: \'이름\')');
+  for (const [k, p] of Object.entries(PRESETS)) L.push(`- ${k} [${p.base === 'sit' ? '앉기' : p.base === 'lie' ? '눕기' : '서기'}] ${p.say}${p.reach ? ' — 손·발 목표: ' + Object.keys(p.reach).join(', ') : ''}`);
+  L.push('', '## 몸 기준점 (손·발 목표에 이름으로)', LANDMARKS.join(', '));
+  console.log(L.join('\n'));
+  if (!opt('--sheet')) return;
+  // 씬 인물마다 자세 모음을 정면·옆으로 렌더
+  const dir = join(OUT, 'poses'); mkdirSync(dir, { recursive: true });
+  const names = Object.keys(PRESETS).filter((k) => !PRESETS[k].reach || !Object.keys(PRESETS[k].reach).some((r) => r.startsWith('foot')));
+  for (const [id, c] of Object.entries(S.CAST)) {
+    const lines = ['units("m")'];
+    names.forEach((n, i) => {
+      const s2 = solve(c, resolveAct(c, { act: n }), { who: id, seatH: SEAT_H });
+      for (const [k, spin, dx] of [['f', 180, 0], ['s', 90, 0.9]]) {
+        const xf = ` | rot(0, 0, ${spin}) | move(${(i % 7) * 2.2 + dx}, 0, ${Math.floor(i / 7) * -2.3}) | mat(`;
+        lines.push(...figureForma(`${id}_${n}_${k}`, s2, c.color).split('\n').map((ln) => ln.replace(/ \| mat\(/, xf)));
+        if (s2.base === 'sit') lines.push(`seat_${n}_${k} = box(0.4, 0.4, ${SEAT_H}) | align_z0(0) | move(0, -0.1, 0)${xf}"seat", color=(0.3,0.3,0.3))`);
+      }
+    });
+    const src = join(dir, `poses_${id}.forma`), glb = join(dir, `poses_${id}.glb`), png = join(OUT, `poses_${id}.png`);
+    writeFileSync(src, lines.join('\n') + '\n');
+    execFileSync(T.forma, ['eval', '--scene', '--out', glb, src], { encoding: 'utf8', maxBuffer: 64 << 20 });
+    const rows = Math.ceil(names.length / 7);
+    render({ op: 'shot', model: rel(glb), appearance: 'material', width: 2100, height: 300 * rows + 60, fps: FPS, floor: false, passes: ['rgb'], frame: 0, lighting: 'studio',
+      camera: { pos: [6.95, -((rows - 1) * 2.3) / 2 + 0.9, 30], target: [6.95, -((rows - 1) * 2.3) / 2 + 0.9, 0], projection: 'ortho', ortho_scale: 2.3 * rows + 0.3 }, output: rel(png) }, `poses_${id}`);
+    console.log(`${png} — ${names.map((n, i) => `${i + 1}:${n}`).join(' ')}`);
+  }
+}
+
+const STEPS = { tools: async () => console.log(`FormFrame 준비됨: ${T.formframe}`), assets, check, plan, shots, cams, sheets, cast, poses };
 const order = step === 'all' ? ['assets', 'check', 'plan', 'shots', 'sheets', 'cast'] : [step];
 for (const s of order) {
   if (!STEPS[s]) { console.error(`모르는 단계: ${s}`); process.exit(2); }
