@@ -237,7 +237,7 @@ export function solve(c, A, { who = '', seatH = 0.42, targets: tIn = {}, look = 
   const j = A.j;
   const g = (joint, part, s) => angle(j, joint, part, s, warn, who);
   // 몸통
-  let neckTurn = g('neck', 'turn'), neckNod = g('neck', 'nod'), chestTurn = g('chest', 'turn');
+  let neckTurn = g('neck', 'turn'), neckNod = g('neck', 'nod'), neckTilt = g('neck', 'tilt'), chestTurn = g('chest', 'turn');
   const tR = (bend, side, turn) => mm(Rz(-turn), Rx(-bend), Ry(side));
   const Rw = tR(g('waist', 'bend'), g('waist', 'side'), g('waist', 'turn'));
   const root0 = [0, 0, p.hipZ];
@@ -278,10 +278,15 @@ export function solve(c, A, { who = '', seatH = 0.42, targets: tIn = {}, look = 
     if (Math.abs(yaw) > 80) chestTurn = clamp(chestTurn + yaw - neckTurn, -35, 35);
     neckNod = clamp(-pitch, -50, 65);
     Rc = chestR();
+    // 기댄·숙인 몸에서 고개를 돌리면 얼굴이 옆으로 눕는다 → 목을 기울여 두 눈을 수평으로(시선 방향은 그대로). 직접 준 tilt는 여기에 더한다. 누운 몸은 그대로
+    if (!Q) {
+      const R0 = mm(Rc, tR(neckNod, 0, neckTurn));
+      neckTilt = clamp(neckTilt + Math.atan2(R0[2][0], R0[2][2]) / D, -35, 35);
+    }
   }
   const Nb = N();
-  const Rn = mm(Rc, tR(neckNod / 2, g('neck', 'tilt') / 2, neckTurn / 2));
-  const Rh = mm(Rc, tR(neckNod, g('neck', 'tilt'), neckTurn));
+  const Rn = mm(Rc, tR(neckNod / 2, neckTilt / 2, neckTurn / 2));
+  const Rh = mm(Rc, tR(neckNod, neckTilt, neckTurn));
   const neckTop = add(Nb, mv(Rn, [0, 0, p.neckL]));
   const headC = add(neckTop, mv(Rh, [0, p.headR * 0.08, p.headR * 0.95]));
   const J = { root: root0, L, N: Nb, neckTop, headC, Rw, Rc, Rh };
