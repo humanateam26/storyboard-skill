@@ -73,16 +73,16 @@ export const PRESETS = {
   attention: { base: 'stand', say: '차렷', j: { shoulder_l: { side: 2 }, shoulder_r: { side: 2 }, elbow_l: { bend: 3 }, elbow_r: { bend: 3 } } },
   bow: { base: 'stand', say: '고개 숙여 인사(가볍게, 약 30°)', j: { waist: { bend: 30 }, neck: { nod: 15 }, shoulder_l: { fwd: 10 }, shoulder_r: { fwd: 10 } } },
   bow_deep: { base: 'stand', say: '깊이 숙여 인사(약 60°)', j: { waist: { bend: 60 }, neck: { nod: 15 }, shoulder_l: { fwd: 15 }, shoulder_r: { fwd: 15 } } },
-  walk: { base: 'stand', say: '걷는 중(왼발 앞)', j: { hip_l: { fwd: 22 }, knee_l: { bend: 8 }, hip_r: { fwd: -14 }, knee_r: { bend: 12 }, ankle_r: { point: 12 }, shoulder_l: { fwd: -15 }, shoulder_r: { fwd: 18 }, elbow_l: { bend: 15 }, elbow_r: { bend: 20 } } },
+  walk: { base: 'stand', say: '걷는 중(왼발 앞)', j: { hip_l: { fwd: 22 }, knee_l: { bend: 8 }, hip_r: { fwd: -14 }, knee_r: { bend: 12 }, ankle_r: { point: -20 }, shoulder_l: { fwd: -15 }, shoulder_r: { fwd: 18 }, elbow_l: { bend: 15 }, elbow_r: { bend: 20 } } },
   run: { base: 'stand', say: '달리는 중(왼발 앞)', j: { waist: { bend: 14 }, hip_l: { fwd: 55 }, knee_l: { bend: 75 }, hip_r: { fwd: -22 }, knee_r: { bend: 55 }, ankle_r: { point: 25 }, shoulder_l: { fwd: -40 }, shoulder_r: { fwd: 45 }, elbow_l: { bend: 95 }, elbow_r: { bend: 90 }, hand_l: 'fist', hand_r: 'fist' } },
-  step: { base: 'stand', say: '한 걸음 내디딤(오른발 앞)', j: { hip_r: { fwd: 25 }, knee_r: { bend: 8 }, hip_l: { fwd: -10 }, knee_l: { bend: 6 }, ankle_l: { point: 10 }, waist: { bend: 5 } } },
+  step: { base: 'stand', say: '한 걸음 내디딤(오른발 앞)', j: { hip_r: { fwd: 25 }, knee_r: { bend: 8 }, hip_l: { fwd: -10 }, knee_l: { bend: 6 }, ankle_l: { point: -16 }, waist: { bend: 5 } } },
   reach: { base: 'stand', say: '오른손을 앞으로 뻗음', j: { shoulder_r: { fwd: 80 }, elbow_r: { bend: 12 }, wrist_r: { twist: 70 }, waist: { bend: 6 } } },
   point: { base: 'stand', say: '오른손으로 가리킴', j: { shoulder_r: { fwd: 85 }, elbow_r: { bend: 5 }, wrist_r: { twist: 80 }, hand_r: 'point' } },
   wave: { base: 'stand', say: '오른손 흔들기(손을 얼굴 옆으로 듦)', j: { shoulder_r: { side: 70, fwd: 15, twist: -80 }, elbow_r: { bend: 100 }, wrist_r: { twist: -20 } } },
   arms_out: { base: 'stand', say: '두 팔을 앞으로 내밂(빈손)', j: { shoulder_l: { fwd: 45 }, shoulder_r: { fwd: 45 }, elbow_l: { bend: 35 }, elbow_r: { bend: 35 }, wrist_l: { twist: 70 }, wrist_r: { twist: 70 } } },
   arms_crossed: { base: 'stand', say: '팔짱', j: { shoulder_l: { fwd: 30, twist: 55 }, shoulder_r: { fwd: 35, twist: 55 }, elbow_l: { bend: 115 }, elbow_r: { bend: 105 }, hand_l: 'fist', hand_r: 'fist' } },
   hands_on_hips: { base: 'stand', say: '두 손을 허리에', j: { shoulder_l: { side: 40, fwd: -10 }, shoulder_r: { side: 40, fwd: -10 } }, reach: { hand_l: { at: 'hip_l', off: [-0.03, 0.02, 0.1] }, hand_r: { at: 'hip_r', off: [0.03, 0.02, 0.1] } } },
-  hands_on_knees: { base: 'stand', say: '무릎 짚고 숙임(숨 고르기)', j: { waist: { bend: 62 }, chest: { bend: 12 }, neck: { nod: -40 }, hip_l: { fwd: 14 }, hip_r: { fwd: 14 }, knee_l: { bend: 34 }, knee_r: { bend: 34 } }, reach: { hand_l: { at: 'knee_l', off: [0, 0.02, 0.05] }, hand_r: { at: 'knee_r', off: [0, 0.02, 0.05] } } },
+  hands_on_knees: { base: 'stand', say: '무릎 짚고 숙임(숨 고르기)', j: { waist: { bend: 62 }, chest: { bend: 12 }, neck: { nod: -40 }, hip_l: { fwd: 14 }, hip_r: { fwd: 14 }, knee_l: { bend: 34 }, knee_r: { bend: 34 }, ankle_l: { point: -20 }, ankle_r: { point: -20 } }, reach: { hand_l: { at: 'knee_l', off: [0, 0.02, 0.05] }, hand_r: { at: 'knee_r', off: [0, 0.02, 0.05] } } },
   phone: { base: 'stand', say: '오른손 전화(귀에 댐)', j: { hand_r: 'grip' }, reach: { hand_r: { at: 'ear_r', off: [0.05, 0.06, -0.04], palm: 'in', elbow: 'down' } } },
   crouch: { base: 'stand', say: '쪼그려 앉음', j: { hip_l: { fwd: 115, side: 15 }, hip_r: { fwd: 115, side: 15 }, knee_l: { bend: 140 }, knee_r: { bend: 140 }, ankle_l: { point: -20 }, ankle_r: { point: -20 }, waist: { bend: 25 } }, reach: { hand_l: { at: 'knee_l', off: [0, 0.05, 0.03] }, hand_r: { at: 'knee_r', off: [0, 0.05, 0.03] } } },
   kneel: { base: 'stand', say: '한쪽 무릎 꿇음(왼 무릎이 바닥)', j: { hip_r: { fwd: 85 }, knee_r: { bend: 90 }, hip_l: { fwd: -5 }, knee_l: { bend: 95 }, ankle_l: { point: 40 } }, reach: { hand_r: { at: 'knee_r', off: [0, 0, 0.05] } } },
@@ -118,7 +118,7 @@ export function proportions(c) {
   const [heads0, legs0] = ageRow(age);
   const heads = o.heads ?? heads0, legFrac = o.legs ?? legs0;
   const headH = H / heads, headR = headH / 2.24;
-  const ankleH = 0.045 * H, hipZ = legFrac * H, legLen = hipZ - ankleH;
+  const ankleH = 0.045 * H, hipZ = legFrac * H, hipDrop = 0.015 * H, legLen = hipZ - hipDrop - ankleH;   // 엉덩이 관절은 골반 기준점보다 hipDrop 아래
   const neckL = (child ? 0.03 : 0.036) * H;
   const neckTop = H - headH / 2 - headR * 0.95;
   const N = neckTop - neckL;
@@ -128,7 +128,7 @@ export function proportions(c) {
     H, b, F, age, headH, headR, ankleH, hipZ, neckL, neckTop,
     thigh: legLen * 0.53, shin: legLen * 0.47, Lp: torso * 0.38, Lc: torso * 0.62,
     upper: 0.186 * H * arm, fore: 0.146 * H * arm, handL: 0.1 * H, handW: 0.046 * H, handT: 0.017 * H,
-    footL: 0.15 * H, footW: 0.052 * H,
+    hipDrop, footL: 0.15 * H, footW: 0.052 * H,
     shW: (child ? 0.2 : F ? 0.185 : 0.205) * H * b * sh,
     hipW: (F ? 0.105 : 0.095) * H * b * hp,
     pelvisW: (F ? 0.2 : 0.185) * H * b * hp,
@@ -261,7 +261,7 @@ export function solve(c, A, { who = '', seatH = 0.42, targets: tIn = {}, look = 
     ];
     for (const s of ['l', 'r']) {
       const m = s === 'r' ? 1 : -1;
-      const Hj = add(root0, [m * p.hipW / 2, 0, -0.015 * p.H]);
+      const Hj = add(root0, [m * p.hipW / 2, 0, -p.hipDrop]);
       const Rt = mm(Ry(-m * g('hip', 'side', s)), Rx(g('hip', 'fwd', s)), Rz(-m * g('hip', 'twist', s)));
       const K = add(Hj, mv(Rt, [0, 0, -p.thigh]));
       const An = add(K, mv(mm(Rt, Rx(-g('knee', 'bend', s))), [0, 0, -p.shin]));
@@ -288,7 +288,7 @@ export function solve(c, A, { who = '', seatH = 0.42, targets: tIn = {}, look = 
   // 다리(뿌리 틀에 붙음)
   const legFK = (s) => {
     const m = s === 'r' ? 1 : -1;
-    const Hj = add(root0, [m * p.hipW / 2, 0, -0.015 * p.H]);
+    const Hj = add(root0, [m * p.hipW / 2, 0, -p.hipDrop]);
     const Rt = mm(Ry(-m * g('hip', 'side', s)), Rx(g('hip', 'fwd', s)), Rz(-m * g('hip', 'twist', s)));
     const K = add(Hj, mv(Rt, [0, 0, -p.thigh]));
     const Rs = mm(Rt, Rx(-g('knee', 'bend', s)));
