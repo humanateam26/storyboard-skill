@@ -8,7 +8,12 @@
 //               이미 있으면 덮어쓰지 않고 conti.json과 달라진 점만 알려 준다.
 //
 // 문서 종류는 파일명이 아니라 표 머리글로 알아낸다:
-//   SHOT + Size/mm/Movement/초 → 카메라,  SHOT + Preset/Primary Focus → DOF,  SHOT + Performance → 연기
+//   SHOT + Size/mm/초 → 카메라,  SHOT + Preset/Primary Focus/DOF → DOF,  SHOT + Performance beat → 연기
+//   한 표에 여러 종류의 칸이 함께 있어도 된다(예: Size·mm·Move·DOF·연기·대사·초). 한 종류만 적힌
+//   전용 표가 따로 있으면 파일 순서와 상관없이 전용 표가 이기고, 합쳐진 표는 비어 있는 값만 채운다.
+//   합쳐진 표가 여러 문서에 있으면(수정안 v1·v2) 뒤에 읽은 문서의 값을 쓰고 섞지 않는다.
+//   DOF 칸이 "D03 f/4 · 인물(Follow)"처럼 합쳐져 있으면 프리셋·조리개·초점·무빙을 나눠 읽는다.
+//   대사 칸이 있으면 perf.line에 그대로 넣는다.
 import { readdirSync, existsSync, mkdirSync, writeFileSync, readFileSync, statSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { readDocx } from './lib/docx.mjs';
@@ -41,31 +46,69 @@ function columnMap(header) {
     else if (c === '초' || c === 'sec' || c.includes('duration') || c === '길이') map.sec = i;
     else if (c.includes('preset')) map.preset = i;
     else if (c.includes('focus') || c.includes('초점')) map.focus = i;
+    else if (c === 'dof' || c === '심도') map.dof = i;
     else if (c.includes('performance') || c.includes('연기')) map.beat = i;
-    else if (c.includes('movement') || c === '무빙') map.move = i;
+    else if (c === 'move' || c === '움직임' || c.includes('movement') || c === '무빙') map.move = i;
+    else if (c === '대사' || c === 'line' || c === 'dialogue') map.line = i;
     else (map.extra ??= []).push(i);
   });
   return map;
 }
+const hasCameraCols = map => map.size !== undefined || map.mm !== undefined || map.sec !== undefined;
+const hasDofCols = map => map.preset !== undefined || map.focus !== undefined || map.dof !== undefined;
+const hasPerfCols = map => map.beat !== undefined;
+const tableKinds = map => {
+  const out = [];
+  if (hasCameraCols(map)) out.push('camera');
+  if (hasDofCols(map)) out.push('dof');
+  if (hasPerfCols(map)) out.push('perf');
+  return out;
+};
 function kindOf(map) {
   if (map.cut === undefined) return null;
   if (map.beat !== undefined) return 'perf';
-  if (map.preset !== undefined || map.focus !== undefined) return 'dof';
+  if (map.preset !== undefined || map.focus !== undefined || map.dof !== undefined) return 'dof';
   if (map.size !== undefined || map.mm !== undefined || map.sec !== undefined) return 'camera';
   return null;
 }
+// 합쳐진 DOF 칸: "D03 f/4 · 인물(Follow)" → preset, f, focus, move. 없는 부분은 빈 문자열.
+function parseDofCell(cell) {
+  let rest = norm(String(cell ?? ''));
+  const take = re => { const m = rest.match(re); if (!m) return ''; rest = rest.slice(m[0].length); return m[1]; };
+  const preset = take(/^(D\d{2})(?!\d)/i).toUpperCase();
+  const f = take(/^[\s·,|]*(f\/[^\s·,|]+)/i);
+  let focus = rest.replace(/^[\s·,|:–-]+/, '');
+  const m = focus.match(/\s*\(([A-Za-z][A-Za-z ]*)\)$/);
+  if (m) focus = focus.slice(0, m.index);
+  return { preset, f, focus, move: m ? m[1].trim() : '' };
+}
+// 비어 있는 값만 채운다
+function fillMissing(cur, add) {
+  const out = { ...(cur || {}) };
+  for (const [k, v] of Object.entries(add)) if (v !== undefined && (out[k] === undefined || out[k] === null || out[k] === '')) out[k] = v;
+  return out;
+}
+const isStaticMove = move => /^static(?:\s*\([^()]*\))?$/i.test(move);
 
 const sources = [], shots = new Map(), parts = [], checks = [];
 const presets = {}, lenses = [], principles = {}, subtotals = [];
+const combined = new Map();   // 숏 → { camera?, dof?, perf? }: 여러 종류가 합쳐진 표의 값 { file, values }
+const lines = new Map();      // 숏 → 대사 칸 값
+const docCount = { camera: [0, 0], dof: [0, 0], perf: [0, 0] };   // 종류별 [전용 표 문서, 합쳐진 표 문서] 수
 let sceneTitle = '';
+let fallbackSceneTitle = '';
 
 for (const file of files) {
   const blocks = /\.md$/i.test(file) ? readMd(file) : readDocx(file);
   const src = { file: basename(file), kind: null, title: '' };
+  const kindSet = new Set(), own = new Set(), mixed = new Set();
+  const docParas = [];
+  let docHasTable = false;
   let part = null, before = [];                // 첫 파트 전 문단 = 문서의 원칙·설명
   for (let bi = 0; bi < blocks.length; bi++) {
     const b = blocks[bi];
     if (b.type === 'p') {
+      docParas.push(b.text);
       if (!sceneTitle && /^S#?\s*\d+/.test(b.text)) sceneTitle = b.text;
       if (!src.title && /conti/i.test(b.text)) src.title = b.text.split('\n').pop();
       const pm = b.text.match(PART_RE);
@@ -95,7 +138,13 @@ for (const file of files) {
       } else (principles.tables ??= []).push({ file: src.file, rows: b.rows });
       continue;
     }
-    if (src.kind && src.kind !== kind) checks.push(`${src.file}: 한 문서에 다른 종류의 표가 섞여 있음(${KINDS[src.kind]}·${KINDS[kind]})`);
+    docHasTable = true;
+    const kinds = tableKinds(map);
+    if (kindSet.size && kinds.every(k => !kindSet.has(k))) {
+      const had = Object.keys(KINDS).filter(k => kindSet.has(k)).map(k => KINDS[k]).join('·');
+      checks.push(`${src.file}: 한 문서에 다른 종류의 표가 섞여 있음(${had}·${KINDS[kind]})`);
+    }
+    for (const k of kinds) { kindSet.add(k); (kinds.length > 1 ? mixed : own).add(k); }
     src.kind ??= kind;
     // 이 문서에서 파트 전에 나온 문단들의 종류를 이제 알았으니 옮긴다
     for (const p of parts) if (p.notes['?']) { (p.notes[kind] ??= []).push(...p.notes['?']); delete p.notes['?']; }
@@ -107,35 +156,91 @@ for (const file of files) {
       if (!s.part && part) s.part = part.range;
       const v = k => (map[k] === undefined ? undefined : norm(r[map[k]] || ''));
       const extra = (map.extra || []).map(i => [norm(header[i]), norm(r[i] || '')]).filter(([, x]) => x);
-      if (s[kind]) checks.push(`${cut}: ${KINDS[kind]} 콘티에 두 번 나옴 — 뒤의 것을 씀`);
-      if (kind === 'camera') s.camera = { size: v('size'), mm: v('mm'), move: v('move'), desc: v('desc'), sec: v('sec') };
-      if (kind === 'dof') s.dof = { preset: v('preset'), focus: v('focus'), move: v('move') };
-      if (kind === 'perf') {
+      const cameraValues = () => ({ size: v('size'), mm: v('mm'), move: v('move'), desc: v('desc'), sec: v('sec') });
+      const dofValues = () => {
+        const camCols = hasCameraCols(map);
+        if (map.dof !== undefined) {
+          const cp = parseDofCell(r[map.dof]);
+          const dp = map.preset !== undefined ? v('preset') : undefined;
+          const df = map.focus !== undefined ? v('focus') : undefined;
+          const colMove = map.move !== undefined ? v('move') : undefined;
+          return {
+            preset: dp || cp.preset,
+            f: cp.f,
+            focus: df || cp.focus,
+            move: cp.move || (camCols ? '' : (colMove ?? '')),
+          };
+        }
+        const move = camCols ? (map.move !== undefined ? '' : undefined) : v('move');
+        return { preset: v('preset'), focus: v('focus'), move };
+      };
+      const perfValues = () => {
         const beat = v('beat') || '';
-        s.perf = { beat, level: (beat.match(/\bP([0-5])\b(?!.*\bP[0-5]\b)/) || [])[1] ?? null };
+        return { beat, level: (beat.match(/\bP([0-5])\b(?!.*\bP[0-5]\b)/) || [])[1] ?? null };
+      };
+      const values = { camera: cameraValues, dof: dofValues, perf: perfValues };
+      if (kinds.length === 1) {
+        if (s[kind]) checks.push(`${cut}: ${KINDS[kind]} 콘티에 두 번 나옴 — 뒤의 것을 씀`);
+        s[kind] = values[kind]();
+      } else {
+        const c = combined.get(cut) ?? {};
+        combined.set(cut, c);
+        // 같은 문서의 다른 표는 서로 채우고, 다른 문서(v1·v2)는 뒤의 것으로 통째로 바꾼다
+        for (const k of kinds) c[k] = { file, values: c[k]?.file === file ? fillMissing(values[k](), c[k].values) : values[k]() };
       }
+      if (map.line !== undefined) lines.set(cut, v('line'));
       if (extra.length) (s.extra ??= {})[kind] = Object.fromEntries(extra);
     }
   }
-  if (!src.kind) checks.push(`${src.file}: 숏 표를 찾지 못함 — 콘티 형식이 다를 수 있음`);
+  if (!docHasTable) checks.push(`${src.file}: 숏 표를 찾지 못함 — 콘티 형식이 다를 수 있음`);
   else (principles[src.kind] ??= []).push(...before);
-  sources.push(src);
+  if (docHasTable && !fallbackSceneTitle) {
+    for (const p of docParas) {
+      if (p.length > 120) continue;
+      const m = /(?:^|[^A-Za-z])(S#?\s*\d+[A-Z]?)(?![0-9A-Za-z])/i.exec(p);
+      if (!m) continue;
+      const start = m.index + (m[0].length - m[1].length);
+      let rest = p.slice(start + m[1].length).replace(/\s*콘티.*$/i, '').replace(/^[\s|:·\-–—]+/, '').trim();
+      if (!rest) continue;
+      const code = m[1].replace(/\s+/g, '').replace(/^S#?/i, 'S');
+      fallbackSceneTitle = `${code} | ${rest}`;
+      break;
+    }
+  }
+  for (const k of own) docCount[k][0]++;
+  for (const k of mixed) if (!own.has(k)) docCount[k][1]++;
+  const kindsOut = Object.keys(KINDS).filter(k => kindSet.has(k));
+  sources.push({ file: src.file, kind: src.kind, title: src.title, ...(kindsOut.length > 1 ? { kinds: kindsOut } : {}) });
+}
+if (!sceneTitle && fallbackSceneTitle) sceneTitle = fallbackSceneTitle;
+
+// 합쳐진 표의 값은 전용 표가 비워 둔 곳만 채운다
+for (const s of shots.values()) {
+  for (const [k, c] of Object.entries(combined.get(s.cut) ?? {})) s[k] = fillMissing(s[k], c.values);
+  if (lines.has(s.cut)) (s.perf ??= { beat: '', level: null }).line = lines.get(s.cut);
 }
 
+const srcKinds = s => s.kinds ?? (s.kind ? [s.kind] : []);
+const srcHasKind = (s, k) => srcKinds(s).includes(k);
 // 종류별 문서가 하나씩 있는지
 for (const k of Object.keys(KINDS)) {
-  const n = sources.filter(s => s.kind === k).length;
+  const [only, mix] = docCount[k], n = only + mix;
   if (!n) checks.push(`${KINDS[k]} 콘티가 없음`);
-  if (n > 1) checks.push(`${KINDS[k]} 콘티가 ${n}개 — 뒤에 읽은 값이 앞의 값을 덮음`);
+  if (n > 1) checks.push(`${KINDS[k]} 콘티가 ${n}개 — ${only === 1 ? '따로 적힌 문서의 값을 쓰고 합쳐진 표로는 빈칸만 채움' : '뒤에 읽은 값이 앞의 값을 덮음'}`);
 }
 
 // DOF 프리셋 설명 문단: "D03: 전경 통행인 Soft, 배경 식별 가능. D05~06: 전후경 OOF 및 Bokeh."
-for (const p of principles.dof || []) {
-  for (const m of p.matchAll(/\bD(\d{2})(?:\s*[~–-]\s*D?(\d{2}))?\s*:\s*([^.]+)\./g)) {
-    const [a, b] = [+m[1], +(m[2] ?? m[1])];
-    for (let k = a; k <= b; k++) {
-      const key = `D${String(k).padStart(2, '0')}`;
-      if (presets[key]) presets[key].note = norm(m[3]);
+// 합쳐진 표 문서는 대표 종류가 perf/camera여서 설명 문단이 principles.dof가 아닌 곳에 있을 수 있으니 모든 원칙 문단을 본다.
+for (const arr of Object.values(principles)) {
+  if (!Array.isArray(arr)) continue;
+  for (const p of arr) {
+    if (typeof p !== 'string') continue;
+    for (const m of p.matchAll(/\bD(\d{2})(?:\s*[~–-]\s*D?(\d{2}))?\s*:\s*([^.]+)\./g)) {
+      const [a, b] = [+m[1], +(m[2] ?? m[1])];
+      for (let k = a; k <= b; k++) {
+        const key = `D${String(k).padStart(2, '0')}`;
+        if (presets[key]) presets[key].note = norm(m[3]);
+      }
     }
   }
 }
@@ -159,10 +264,15 @@ for (const s of list) {
   s.dur = Number.isFinite(sec) ? sec : null;
   if (s.dur === null) checks.push(`${s.cut}: 길이(초)가 없음`);
   s.in = fmt(t); t += s.dur ?? 0; s.out = fmt(t);
-  if (s.dof?.preset && presets[s.dof.preset]) Object.assign(s.dof, presets[s.dof.preset]);
-  s.missing = Object.keys(KINDS).filter(k => sources.some(x => x.kind === k) && !s[k]).map(k => KINDS[k]);
+  if (s.dof?.preset && presets[s.dof.preset]) {
+    const pr = presets[s.dof.preset];
+    if (!s.dof.f) s.dof.f = pr.f;
+    if (!s.dof.depth) s.dof.depth = pr.depth;
+    if ('note' in pr && !s.dof.note) s.dof.note = pr.note;
+  }
+  s.missing = Object.keys(KINDS).filter(k => sources.some(x => srcHasKind(x, k)) && !s[k]).map(k => KINDS[k]);
   if (s.missing.length) checks.push(`${s.cut}: ${s.missing.join('·')} 콘티에 없음`);
-  s.moving = !!s.camera?.move && !/^static$/i.test(s.camera.move);
+  s.moving = !!s.camera?.move && !isStaticMove(s.camera.move);
   delete s.order;
 }
 for (const st of subtotals) {
@@ -185,12 +295,14 @@ const toCut = s => ({
   cut: s.cut, part: s.part, in: s.in, out: s.out, dur: s.dur, moving: s.moving,
   camera: { size: s.camera?.size ?? '', mm: s.camera?.mm ?? '', move: s.camera?.move ?? '', desc: s.camera?.desc ?? '' },
   dof: { preset: s.dof?.preset ?? '', f: s.dof?.f ?? '', depth: s.dof?.depth ?? '', note: s.dof?.note ?? '', focus: s.dof?.focus ?? '', move: s.dof?.move ?? '' },
-  perf: { act: s.perf?.beat ?? '', level: s.perf?.level ?? null, line: '' },
+  perf: { act: s.perf?.beat ?? '', level: s.perf?.level ?? null, line: s.perf?.line ?? '' },
 });
 const report = [];
 if (!existsSync(cutsPath)) {
   writeFileSync(cutsPath, JSON.stringify({ scene: conti.scene, parts: parts.map(p => ({ range: p.range, title: p.title })), cuts: list.map(toCut) }, null, 1), 'utf8');
-  report.push('cuts.json 새로 만듦 — 대사(perf.line)는 비어 있음. 파트 메모의 대사를 숏에 배정해야 함.');
+  const lined = list.filter(s => s.perf?.line && !/^[—–-]$/.test(s.perf.line)).length;
+  if (lined) report.push(`cuts.json 새로 만듦 — 대사(perf.line)는 콘티 대사 칸에서 ${lined}숏 채움.`);
+  else report.push('cuts.json 새로 만듦 — 대사(perf.line)는 비어 있음. 파트 메모의 대사를 숏에 배정해야 함.');
 } else {
   const cur = JSON.parse(readFileSync(cutsPath, 'utf8')).cuts || [];
   const curIds = new Set(cur.map(c => c.cut)), newIds = new Set(list.map(s => s.cut));
@@ -213,7 +325,7 @@ if (!existsSync(cutsPath)) {
 }
 
 console.log(`${conti.scene ?? '(씬 번호 못 찾음)'} ${sceneTitle}`);
-console.log(`문서: ${sources.map(s => `${KINDS[s.kind] ?? '?'}=${s.file}`).join(', ')}`);
+console.log(`문서: ${sources.map(s => `${srcKinds(s).map(k => KINDS[k] ?? '?').join('·') || '?'}=${s.file}`).join(', ')}`);
 console.log(`숏 ${list.length}개, 파트 ${parts.length}개, 전체 ${conti.total}, 무빙 ${list.filter(s => s.moving).length}개`);
 for (const p of parts) {
   const ps = list.filter(s => s.part === p.range);
