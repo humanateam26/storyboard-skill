@@ -5,11 +5,11 @@
 // 단계
 //   tools     FormFrame·forma 준비(처음 한 번 받음, SHA-256 확인)
 //   assets    인물 마네킹·소품·공간·군중 GLB      → blockout/assets/, blockout/out/crowd.json
-//   check     렌더 전 콘티 대조표(서기/앉기·위치·소품) → blockout/check.md
+//   check     렌더 전 콘티 대조표(서기/앉기·위치·소품) + 컷 연결(30도 법칙) → blockout/check.md
 //   plan      위에서 본 배치도를 평면도와 나란히  → blockout/out/plan_check.jpg
 //   shots     컷마다 시작(_a)·끝(_b) 스틸         → blockout/out/stills/, cameras.json
 //             --video 무빙 MP4, --id 군중 ID 패스(그림 단계 엑스트라 판정용)
-//   cams      렌더 없이 숏마다 카메라·인물 배치 계산 → --out <파일> (앱의 3D 뷰·"다시 렌더 필요" 판단용)
+//   cams      렌더 없이 숏마다 카메라·인물 배치 계산 → --out <파일> (앱의 3D 뷰·"다시 렌더 필요" 판단용; jumps: 30도 법칙 점프 컷)
 //   sheets    파트별 콘택트 시트                   → blockout/out/sheet_<파트>.jpg
 //   cast      군중 한 명마다 엑스트라 시트 고정 배정 → blockout/crowd_cast.json
 //   poses     관절 마네킹 설명서(관절·부호·범위, 자세 모음, 몸 기준점)를 출력. --sheet면 씬 인물마다 자세 모음 렌더 → blockout/out/poses_<인물>.png
@@ -48,6 +48,7 @@ import { person, eyeZ } from './lib/mannequin.mjs';
 import { JOINTS, PRESETS, LANDMARKS, HANDS, resolveAct, solve, figureForma, figureName } from './lib/figure.mjs';
 import { buildCrowd, idify } from './lib/crowd.mjs';
 import { makeCamera, aperture, presetN, vfov, W, HPX, FPS } from './lib/camera.mjs';
+import { cutJumps } from './lib/cuts.mjs';
 
 const [workArg, step = 'all', ...rest] = process.argv.slice(2);
 if (!workArg) { console.error('사용법: node blockout.mjs <작업 폴더> <tools|assets|check|plan|shots|cams|sheets|cast|all> [--only 03-B] [--video] [--id]'); process.exit(2); }
@@ -389,9 +390,21 @@ function cams() {
     out.push(row);
   }
   const cast = Object.fromEntries(Object.entries(S.CAST ?? {}).map(([id, c]) => [id, c?.label ?? id]));   // 인물 id → 이름(앱의 숏 연결 점검)
-  const json = JSON.stringify({ shots: out, zones: Array.isArray(S.ZONES) ? S.ZONES : [], cast, warnings: [...new Set(warn)] });
+  // 컷 연결(30도 법칙): 컷 표 순서대로 실제로 맞닿은 숏끼리만; 배치 없는 숏은 사슬을 끊는다. --only면 넣지 않는다
+  const jumps = !only ? cutJumps(jumpInputs(out)) : null;
+  const json = JSON.stringify({ shots: out, zones: Array.isArray(S.ZONES) ? S.ZONES : [], cast, ...(jumps ? { jumps } : {}), warnings: [...new Set(warn)] });
   const file = opt('--out') ? rest[rest.indexOf('--out') + 1] : null;
   if (file) writeFileSync(file, json, 'utf8'); else console.log(json);
+}
+/** cams 행(배치 있는 숏만)을 컷 표 순서로 펴서 cutJumps 입력으로. 배치·카메라가 없는 숏은 빈 칸으로 사슬을 끊는다. */
+function jumpInputs(rows) {
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const cuts = J(join(work, 'cuts.json'), null)?.cuts ?? [];
+  return cuts.map((c) => {
+    const r = byId.get(c.cut);
+    const desc = c.camera?.desc;
+    return r ? { id: c.cut, fov_v: r.fov_v, cam_a: r.cam_a, cam_b: r.cam_b, loc: r.loc, desc } : { id: c.cut, desc };
+  });
 }
 
 // ── check: 렌더 전 콘티 대조 ──────────────────────────────
@@ -461,8 +474,18 @@ function check() {
     flags += f2.length;
     lines.push(`| ${id} | ${state}${state2 ? ` → ${state2}` : ''} | ${act.replace(/\|/g, '/')} | ${desc} | ${props} | ${f2.join(' ')} |`);
   }
+  // 컷 연결(30도 법칙): 컷 표 순서대로 배치·카메라가 있는 맞닿은 숏끼리
+  const camRows = [];
+  {
+    const cam = mkCam();
+    for (const sh of rows) camRows.push(planShot(sh, cam).row);
+  }
+  const jumps = cutJumps(jumpInputs(camRows));
+  lines.push('', '## 컷 연결 (30도 법칙)', ...(jumps.length
+    ? jumps.map((j) => `- ⚠ ${j.from} → ${j.to}: 같은 대상인데 각도 ${j.angle}°, 크기 ${j.ratio}배만 달라 컷이 튀어 보일 수 있음`)
+    : ['문제 없음']));
   writeFileSync(join(B, 'check.md'), lines.join('\n') + '\n', 'utf8');
-  console.log(`대조표: ${join(B, 'check.md')} — ${rows.length}숏, 자동 어긋남 후보 ${flags}건`);
+  console.log(`대조표: ${join(B, 'check.md')} — ${rows.length}숏, 자동 어긋남 후보 ${flags}건, 컷 연결(30도 법칙) ${jumps.length}건`);
 }
 
 // ── plan: 위에서 본 배치도 + 평면도 ────────────────────────

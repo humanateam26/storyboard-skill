@@ -54,8 +54,11 @@ function columnMap(header) {
   });
   return map;
 }
-const hasCameraCols = map => map.size !== undefined || map.mm !== undefined || map.sec !== undefined;
 const hasDofCols = map => map.preset !== undefined || map.focus !== undefined || map.dof !== undefined;
+// 화면(desc)만 있어도 카메라 표. Move만 있고 DOF 칸이 없어도 카메라 표.
+const hasCameraCols = map => map.size !== undefined || map.mm !== undefined || map.sec !== undefined || map.desc !== undefined || (map.move !== undefined && !hasDofCols(map));
+// Move 칸은 size/mm/sec가 있을 때, 또는 DOF 칸이 없을 때만 카메라 몫. DOF 표의 Movement는 DOF에 남는다.
+const moveToCamera = map => map.size !== undefined || map.mm !== undefined || map.sec !== undefined || !hasDofCols(map);
 const hasPerfCols = map => map.beat !== undefined;
 const tableKinds = map => {
   const out = [];
@@ -67,8 +70,8 @@ const tableKinds = map => {
 function kindOf(map) {
   if (map.cut === undefined) return null;
   if (map.beat !== undefined) return 'perf';
-  if (map.preset !== undefined || map.focus !== undefined || map.dof !== undefined) return 'dof';
-  if (map.size !== undefined || map.mm !== undefined || map.sec !== undefined) return 'camera';
+  if (hasDofCols(map)) return 'dof';
+  if (hasCameraCols(map)) return 'camera';
   return null;
 }
 // 합쳐진 DOF 칸: "D03 f/4 · 인물(Follow)" → preset, f, focus, move. 없는 부분은 빈 문자열.
@@ -156,9 +159,9 @@ for (const file of files) {
       if (!s.part && part) s.part = part.range;
       const v = k => (map[k] === undefined ? undefined : norm(r[map[k]] || ''));
       const extra = (map.extra || []).map(i => [norm(header[i]), norm(r[i] || '')]).filter(([, x]) => x);
-      const cameraValues = () => ({ size: v('size'), mm: v('mm'), move: v('move'), desc: v('desc'), sec: v('sec') });
+      const cameraValues = () => ({ size: v('size'), mm: v('mm'), move: moveToCamera(map) ? v('move') : undefined, desc: v('desc'), sec: v('sec') });
       const dofValues = () => {
-        const camCols = hasCameraCols(map);
+        const toCam = moveToCamera(map);
         if (map.dof !== undefined) {
           const cp = parseDofCell(r[map.dof]);
           const dp = map.preset !== undefined ? v('preset') : undefined;
@@ -168,10 +171,10 @@ for (const file of files) {
             preset: dp || cp.preset,
             f: cp.f,
             focus: df || cp.focus,
-            move: cp.move || (camCols ? '' : (colMove ?? '')),
+            move: cp.move || (toCam ? '' : (colMove ?? '')),
           };
         }
-        const move = camCols ? (map.move !== undefined ? '' : undefined) : v('move');
+        const move = toCam ? (map.move !== undefined ? '' : undefined) : v('move');
         return { preset: v('preset'), focus: v('focus'), move };
       };
       const perfValues = () => {
