@@ -11,6 +11,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, readdirSync, unlinkSync } from 'node:fs';
 import { join, parse } from 'node:path';
 import { openBrowser, resizeImages, fileUrl } from './lib/browser.mjs';
+import { plain, has } from './lib/plain.mjs';
 
 const work = process.argv[2];
 const BLOCKOUT = process.argv.includes('--blockout');
@@ -27,7 +28,7 @@ const manifest = BLOCKOUT
   : J('frames.json', []);
 const NAME = BLOCKOUT ? 'blockout' : 'storyboard';
 const cuts = cutsDoc.cuts, sceneId = cutsDoc.scene || sc.scene || 'SCENE';
-const title = (sc.title || cutsDoc.title || sceneId) + (BLOCKOUT ? ' · 블록아웃' : '');
+const title = (plain(sc.title || cutsDoc.title) || sceneId) + (BLOCKOUT ? ' · 블록아웃' : '');
 
 const IMG_REL = BLOCKOUT ? 'img_blockout' : 'img';
 const out = join(work, 'board'), imgDir = join(out, IMG_REL);
@@ -91,37 +92,43 @@ function overlay(kind) {
 // ── HTML ─────────────────────────────────────────────────────────
 const E = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const partTitle = Object.fromEntries((cutsDoc.parts || []).map(p => [p.range, p.title]));
-const totalSec = cuts.reduce((a, c) => a + (c.dur || 0), 0);
+const totalSec = cuts.reduce((a, c) => a + (Number(c.dur) || 0), 0);
 const mmss = s => `${Math.floor(s / 60)}분 ${Math.round(s % 60)}초`;
 const cards = [], nav = [];
 let lastPart = null;
 for (const c of cuts) {
   if (c.part !== lastPart) {
     lastPart = c.part;
-    const t = `CUT ${c.part ?? ''} ${partTitle[c.part] ?? ''}`.trim();
-    cards.push(`<h2 id="p${E(c.cut)}">${E(t)}</h2>`); nav.push(`<a href="#p${E(c.cut)}">${E(t)}</a>`);
+    const t = [has(c.part) && `CUT ${c.part}`, plain(partTitle[c.part])].filter(Boolean).join(' ');
+    if (t) { cards.push(`<h2 id="p${E(c.cut)}">${E(t)}</h2>`); nav.push(`<a href="#p${E(c.cut)}">${E(t)}</a>`); }
   }
   const f = frames[c.cut] || {};
   const kind = sc.arrows?.[c.cut] ?? arrowKind(c.camera?.move);
   const fig = (k, label, ov) => {
     const fr = f[k]; if (!fr) return '';
-    return `<figure><a href="${FR_REL}/${E(fr.file)}" target="_blank"><img src="${IMG_REL}/${E(parse(thumb(fr)).base)}" alt="${E(c.cut)} ${label}"></a>${ov}<b>${label}</b></figure>`;
+    return `<figure><a href="${FR_REL}/${E(fr.file)}" target="_blank"><img src="${IMG_REL}/${E(parse(thumb(fr)).base)}" alt="${E(c.cut)}${label && ' ' + label}"></a>${ov}${label ? `<b>${label}</b>` : ''}</figure>`;
   };
   let pic;
   if (f.start && f.end) pic = `<div class="pic seq">${fig('start', '시작', '')}<div class="side">${fig('end', '끝', '')}</div></div>`;
-  else if (f.start) pic = `<div class="pic">${fig('start', `v${f.start.v ?? ''}`, overlay(kind))}</div>`;
+  else if (f.start) pic = `<div class="pic">${fig('start', '', overlay(kind))}</div>`;
   else pic = `<div class="pic"><div class="no">그림 없음</div></div>`;
+  // 빈 칸은 이름까지 통째로 뺀다
   const cam = [c.camera?.size, c.camera?.mm && `${c.camera.mm}mm`].filter(Boolean).join(' ');
-  const focus = [[c.dof?.depth, c.dof?.note].filter(Boolean).join(' — '), c.dof?.move].filter(Boolean).join(' · ');
+  const lens = [plain(cam), plain(c.dof?.f)].filter(has).join(' · ');
+  const time = [c.in, c.out].filter(has).join(' – ');
+  const move = plain(c.camera?.move);
+  const focusOn = plain(c.dof?.focus);
+  const depth = [plain(c.dof?.depth), plain(c.dof?.note)].filter(has).join(' — ');
+  const focus = [depth, plain(c.dof?.move)].filter(has).join(' · ');
   const rows = [
-    ['구도', c.camera?.desc], ['연기', c.perf?.act], ['대사', c.perf?.line || '—'],
-    ['초점', `<b>${E(c.dof?.focus)}</b>${focus ? ' — ' + E(focus) : ''}`, true],
-    ...(c.perf?.cue ? [['음악', c.perf.cue]] : []),
-  ].map(([k, v, raw]) => `<dt>${k}</dt><dd>${raw ? v : E(v)}</dd>`).join('');
-  const note = sc.notes?.[c.cut];
+    ['구도', E(plain(c.camera?.desc))], ['연기', E(plain(c.perf?.act))], ['대사', E(c.perf?.line)], // 대사는 그대로: (추정)은 검수할 표시다
+    ['초점', [has(focusOn) && `<b>${E(focusOn)}</b>`, E(focus)].filter(Boolean).join(' — ')],
+    ['음악', E(plain(c.perf?.cue))],
+  ].filter(([, v]) => has(v)).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+  const note = plain(sc.notes?.[c.cut]);
   cards.push(`<article id="c${E(c.cut)}">${pic}<div class="tx">
-<header><strong>${E(c.cut)}</strong><span>${E(c.in)} – ${E(c.out)}</span><span>${(c.dur ?? 0).toFixed(1)}초</span><em>${E(cam)}${c.dof?.f ? ' · ' + E(c.dof.f) : ''}</em>${c.camera?.move ? `<em>${E(c.camera.move)}</em>` : ''}</header>
-<dl>${rows}</dl>${note ? `<p class="note">${E(note)}</p>` : ''}</div></article>`);
+<header><strong>${E(c.cut)}</strong>${time ? `<span>${E(time)}</span>` : ''}${Number(c.dur) > 0 ? `<span>${Number(c.dur).toFixed(1)}초</span>` : ''}${lens ? `<em>${E(lens)}</em>` : ''}${has(move) ? `<em>${E(move)}</em>` : ''}</header>
+<dl>${rows}</dl>${has(note) ? `<p class="note">${E(note)}</p>` : ''}</div></article>`);
 }
 
 const printCol = sc.print_col || '46%';
